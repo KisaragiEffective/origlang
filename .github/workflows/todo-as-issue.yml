@@ -18,6 +18,6 @@ jobs:
                     persist-credentials: false
             -
                   name: "TODO to Issue"
-                  uses: "alstr/todo-to-issue-action@v5.1.15"
+                  uses: "alstr/todo-to-issue-action@v5.1.16"
                   with:
                       AUTO_ASSIGN: true
