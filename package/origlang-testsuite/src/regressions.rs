@@ -263,3 +263,25 @@ fn optimized_constant_shifts_keep_runtime_semantics() {
         vec![TypeBox::Int32(4), TypeBox::NonCoercedInteger(1)]
     );
 }
+
+#[test]
+fn binary_precedence_and_associativity() {
+    use origlang_ast::after_parse::{BinaryOperatorKind::*, Expression};
+    use origlang_ast::Statement;
+
+    let number = |value| Expression::IntLiteral { value, suffix: None };
+    let binary = Expression::binary;
+
+    for (input, expression, value) in [
+        ("1 << 2 << 1", binary(ShiftLeft, binary(ShiftLeft, number(1), number(2)), number(1)), TypeBox::NonCoercedInteger(8)),
+        ("1 << 2 < 3", binary(Less, binary(ShiftLeft, number(1), number(2)), number(3)), TypeBox::Boolean(false)),
+        ("1 < 2 << 3", binary(Less, number(1), binary(ShiftLeft, number(2), number(3))), TypeBox::Boolean(true)),
+        ("1 + 2 * 3", binary(Plus, number(1), binary(Multiply, number(2), number(3))), TypeBox::NonCoercedInteger(7)),
+        ("8 - 4 - 2", binary(Minus, binary(Minus, number(8), number(4)), number(2)), TypeBox::NonCoercedInteger(2)),
+        ("1 <=> 2 < 1 << 2", binary(Less, binary(ThreeWay, number(1), number(2)), binary(ShiftLeft, number(1), number(2))), TypeBox::Boolean(true)),
+    ] {
+        let src = format!("print {input}");
+        assert_eq!(Test::ast(&src).unwrap().statement, [Statement::Print { expression }], "{src}");
+        assert_eq!(Test::evaluated_expressions(&src).unwrap(), [value], "{src}");
+    }
+}

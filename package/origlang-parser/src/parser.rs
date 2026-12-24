@@ -435,7 +435,7 @@ impl Parser {
             self.lexer.next();
             let operator_token = next_token;
             let lhs = first_term;
-            let rhs = self.parse_relation_expression()?;
+            let rhs = self.parse_additive()?;
             let get_operator_from_token = |token: &WithPosition<Token>| match &token.data {
                 Token::PartLessLess => Ok(BinaryOperatorKind::ShiftLeft),
                 Token::PartMoreMore => Ok(BinaryOperatorKind::ShiftRight),
@@ -449,7 +449,7 @@ impl Parser {
             let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
             while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
                 self.lexer.next();
-                let new_rhs = self.parse_relation_expression()?;
+                let new_rhs = self.parse_additive()?;
                 // 左結合になるように詰め替える
                 acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
             }
@@ -502,7 +502,7 @@ impl Parser {
             let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
             while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
                 self.lexer.next();
-                let new_rhs = self.parse_additive()?;
+                let new_rhs = self.parse_shift_expression()?;
                 // 左結合になるように詰め替える
                 acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
             }
