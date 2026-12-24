@@ -6,6 +6,83 @@ use origlang_ast::after_parse::BinaryOperatorKind;
 use origlang_ir::IR1;
 use origlang_typesystem_model::{IntegerBinaryResult, IntegerEvaluation, TypedExpression};
 
+fn rewrite_ir_values(
+    instructions: Vec<IR1>,
+    rewrite: fn(TypedExpression) -> TypedExpression,
+) -> Vec<IR1> {
+    instructions
+        .into_iter()
+        .map(|instruction| match instruction {
+            IR1::Output(value) => IR1::Output(rewrite_expression(value, rewrite)),
+            IR1::UpdateVariable { ident, value } => IR1::UpdateVariable {
+                ident,
+                value: rewrite_expression(value, rewrite),
+            },
+            IR1::EvalAndForget { expression } => IR1::EvalAndForget {
+                expression: rewrite_expression(expression, rewrite),
+            },
+            IR1::PushScope | IR1::PopScope | IR1::Exit => instruction,
+        })
+        .collect()
+}
+
+fn rewrite_expression(
+    expression: TypedExpression,
+    rewrite: fn(TypedExpression) -> TypedExpression,
+) -> TypedExpression {
+    let expression = match expression {
+        TypedExpression::BinaryOperator {
+            lhs,
+            rhs,
+            operator,
+            return_type,
+        } => TypedExpression::BinaryOperator {
+            lhs: Box::new(rewrite_expression(*lhs, rewrite)),
+            rhs: Box::new(rewrite_expression(*rhs, rewrite)),
+            operator,
+            return_type,
+        },
+        TypedExpression::If {
+            condition,
+            then,
+            els,
+            return_type,
+        } => TypedExpression::If {
+            condition: Box::new(rewrite_expression(*condition, rewrite)),
+            then: Box::new(rewrite_expression(*then, rewrite)),
+            els: Box::new(rewrite_expression(*els, rewrite)),
+            return_type,
+        },
+        TypedExpression::Block {
+            inner,
+            final_expression,
+            return_type,
+        } => TypedExpression::Block {
+            // Lowering applies the selected IR passes to each statement in the block.
+            inner,
+            final_expression: Box::new(rewrite_expression(*final_expression, rewrite)),
+            return_type,
+        },
+        TypedExpression::Tuple { expressions } => TypedExpression::Tuple {
+            expressions: expressions
+                .into_iter()
+                .map(|expr| rewrite_expression(expr, rewrite))
+                .collect(),
+        },
+        TypedExpression::ExtractTuple { expr, index } => TypedExpression::ExtractTuple {
+            expr: Box::new(rewrite_expression(*expr, rewrite)),
+            index,
+        },
+        TypedExpression::IntLiteral(_)
+        | TypedExpression::BooleanLiteral(_)
+        | TypedExpression::FloatLiteral(_)
+        | TypedExpression::StringLiteral(_)
+        | TypedExpression::UnitLiteral
+        | TypedExpression::Variable { .. } => expression,
+    };
+    rewrite(expression)
+}
+
 /// 二項演算子についての定数畳み込みを行う。
 // TODO: 左端以外に畳み込みが行える定数項があっても、それらの項が畳み込まれない。
 //       すなわち、オーバーフローがないものとして`a * 2 / 2`を最適化するとき、`a`に最適化出来ない。
@@ -31,66 +108,19 @@ pub struct FoldBinaryOperatorInvocationWithConstant(pub Vec<IR1>);
 impl FoldBinaryOperatorInvocationWithConstant {
     #[must_use = "Dropping return value implies drop optimized IRs"]
     pub fn optimize(self) -> Vec<IR1> {
-        self.0
-            .into_iter()
-            .map(|ir| match ir {
-                IR1::Output(value) => IR1::Output(Self::walk_expression(value)),
-                IR1::UpdateVariable { ident, value } => IR1::UpdateVariable {
-                    ident,
-                    value: Self::walk_expression(value),
-                },
-                other => other,
-            })
-            .collect()
+        rewrite_ir_values(self.0, Self::rewrite)
     }
 
-    #[must_use]
-    fn walk_expression(expr: TypedExpression) -> TypedExpression {
-        let (lhs, rhs, operator, return_type) = match expr {
-            TypedExpression::If {
-                condition,
-                then,
-                els,
-                return_type,
-            } => {
-                return TypedExpression::If {
-                    condition: Box::new(Self::walk_expression(*condition)),
-                    then: Box::new(Self::walk_expression(*then)),
-                    els: Box::new(Self::walk_expression(*els)),
-                    return_type,
-                }
-            }
-            TypedExpression::Block {
-                inner,
-                final_expression,
-                return_type,
-            } => {
-                return TypedExpression::Block {
-                    inner,
-                    final_expression: Box::new(Self::walk_expression(*final_expression)),
-                    return_type,
-                }
-            }
-            TypedExpression::Tuple { expressions } => {
-                return TypedExpression::Tuple {
-                    expressions: expressions.into_iter().map(Self::walk_expression).collect(),
-                }
-            }
-            TypedExpression::BinaryOperator {
-                lhs,
-                rhs,
-                operator,
-                return_type,
-            } => (lhs, rhs, operator, return_type),
-            // these expressions are optimal for this path
-            other => return other,
+    fn rewrite(expr: TypedExpression) -> TypedExpression {
+        let TypedExpression::BinaryOperator {
+            lhs,
+            rhs,
+            operator,
+            return_type,
+        } = expr
+        else {
+            return expr;
         };
-
-        // handle recursively
-        let lhs = Self::walk_expression(*lhs);
-        let lhs = Box::new(lhs);
-        let rhs = Self::walk_expression(*rhs);
-        let rhs = Box::new(rhs);
 
         let operands = (lhs.as_ref(), rhs.as_ref());
         if let (TypedExpression::IntLiteral(lhs_lit), TypedExpression::IntLiteral(rhs_lit)) =
@@ -153,20 +183,10 @@ pub struct FoldIfWithConstantCondition(pub Vec<IR1>);
 impl FoldIfWithConstantCondition {
     #[must_use = "return value is optimized IR, dropping it will waste it"]
     pub fn optimize(self) -> Vec<IR1> {
-        self.0
-            .into_iter()
-            .map(|x| match x {
-                IR1::Output(expression) => IR1::Output(Self::walk_expression(expression)),
-                IR1::UpdateVariable { ident, value: expr } => IR1::UpdateVariable {
-                    ident,
-                    value: Self::walk_expression(expr),
-                },
-                other => other,
-            })
-            .collect()
+        rewrite_ir_values(self.0, Self::rewrite)
     }
 
-    fn walk_expression(expr: TypedExpression) -> TypedExpression {
+    fn rewrite(expr: TypedExpression) -> TypedExpression {
         if let TypedExpression::If {
             condition,
             then,
@@ -201,20 +221,10 @@ pub struct InlineSimpleBlock(pub Vec<IR1>);
 impl InlineSimpleBlock {
     #[must_use = "return value is optimized IR, dropping it will waste it"]
     pub fn optimize(self) -> Vec<IR1> {
-        self.0
-            .into_iter()
-            .map(|x| match x {
-                IR1::Output(x) => IR1::Output(Self::walk_expression(x)),
-                IR1::UpdateVariable { ident, value } => IR1::UpdateVariable {
-                    ident,
-                    value: Self::walk_expression(value),
-                },
-                other => other,
-            })
-            .collect()
+        rewrite_ir_values(self.0, Self::rewrite)
     }
 
-    fn walk_expression(checked: TypedExpression) -> TypedExpression {
+    fn rewrite(checked: TypedExpression) -> TypedExpression {
         match checked {
             TypedExpression::Block {
                 inner,
