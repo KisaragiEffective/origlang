@@ -33,8 +33,9 @@ for input in "${inputs[@]}"; do
     errors="$output/$name.stderr"
     memory="$output/$name.rss"
     exit_code=0
+    # Signal only the compiler so timeout can reap it and retain its resource usage.
     LC_ALL=C /usr/bin/time -q -f '%M' -o "$memory" \
-        timeout --verbose --kill-after=5s "$limit" "$binary" "$input" "$stack" \
+        timeout --foreground --verbose --kill-after=5s "$limit" "$binary" "$input" "$stack" \
         > "$timings" 2> "$errors" || exit_code=$?
 
     case $exit_code in
