@@ -78,3 +78,24 @@ mod display {
         }
     }
 }
+
+#[test]
+fn exit_unwinds_scopes_before_the_next_execution() {
+    use crate::{Accumulate, Runtime, TypeBox};
+    use origlang_ast::Identifier;
+    use origlang_ir::{CompiledTypedExpression, IR2};
+    use origlang_typesystem_model::{Type, TypedIntLiteral};
+
+    let runtime = Runtime::create(Accumulate::default());
+    let ident = Identifier::new("x".into());
+    let assign = |value| IR2::UpdateVariable {
+        ident: ident.clone(),
+        value: CompiledTypedExpression::IntLiteral(TypedIntLiteral::Generic(value)),
+    };
+    runtime.execute(&[assign(1), IR2::PushScope, assign(2), IR2::Exit, IR2::PopScope]);
+    let output = runtime.start(&[IR2::Output(CompiledTypedExpression::Variable {
+        ident,
+        tp: Type::GenericInteger,
+    })]);
+    assert_eq!(output.borrow().acc().unwrap(), [TypeBox::NonCoercedInteger(1)]);
+}

@@ -351,12 +351,10 @@ pub struct EliminateAfterExit(pub Vec<IR1>);
 impl EliminateAfterExit {
     #[must_use = "return value is optimized IR, dropping it will waste it"]
     pub fn optimize(self) -> Vec<IR1> {
-        let mut x = self
-            .0
-            .into_iter()
-            .take_while(|x| *x != IR1::Exit)
-            .collect::<Vec<_>>();
-        x.push(IR1::Exit);
-        x
+        let mut instructions = self.0;
+        if let Some(exit) = instructions.iter().position(|instruction| *instruction == IR1::Exit) {
+            instructions.truncate(exit + 1);
+        }
+        instructions
     }
 }

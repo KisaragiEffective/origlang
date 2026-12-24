@@ -285,3 +285,25 @@ fn binary_precedence_and_associativity() {
         assert_eq!(Test::evaluated_expressions(&src).unwrap(), [value], "{src}");
     }
 }
+
+#[test]
+fn exit_stops_the_program_at_any_block_depth() {
+    for src in [
+        "print 1\nexit\nprint 2",
+        "block\nprint 1\nblock\nexit\nend\nprint 2\nend\nprint 3",
+        "print block\nprint 1\nexit\nprint 2\n3\nend\nprint 4",
+        "print if true then block\nprint 1\nexit\n2\nend else 3\nprint 4",
+        "print (block\nprint 1\nexit\n2\nend, block\nprint 3\n4\nend)",
+        "print (block\nprint 1\nexit\n2\nend) + (block\nprint 3\n4\nend)",
+    ] {
+        assert_eq!(
+            Test::evaluated_expressions(src).unwrap(),
+            [TypeBox::NonCoercedInteger(1)],
+            "{src}"
+        );
+    }
+    assert_eq!(
+        Test::evaluated_expressions("print if false then block\nexit\n1\nend else 2").unwrap(),
+        [TypeBox::NonCoercedInteger(2)]
+    );
+}
