@@ -221,10 +221,8 @@ impl Runtime {
     pub fn invoke(&self, ir: &IR2) {
         match ir {
             IR2::Output(e) => {
-                self.o
-                    .as_ref()
-                    .borrow_mut()
-                    .output(e.evaluate(self).expect("runtime exception"));
+                let value = e.evaluate(self).expect("runtime exception");
+                self.o.borrow_mut().output(value);
             }
             IR2::UpdateVariable { ident, value } => {
                 self.upsert_member_to_current_scope(

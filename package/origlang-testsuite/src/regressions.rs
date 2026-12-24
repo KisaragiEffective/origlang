@@ -239,3 +239,27 @@ fn eof_uses_the_end_of_the_source() {
     assert_eq!(Test::ast("print 1\n// 末尾").unwrap().statement.len(), 2);
     assert_eq!(Test::ast("print \"雪@\"").unwrap().statement.len(), 1);
 }
+
+#[test]
+fn nested_print_evaluates_before_borrowing_output() {
+    assert_eq!(
+        Test::evaluated_expressions("print block\n    print 1\n    2\nend").unwrap(),
+        vec![TypeBox::NonCoercedInteger(1), TypeBox::NonCoercedInteger(2)]
+    );
+}
+
+#[test]
+fn type_alias_can_refer_to_an_alias() {
+    assert_eq!(
+        Test::evaluated_expressions("type A = Int32\ntype B = A\nvar x: B = 1i32\nprint x").unwrap(),
+        vec![TypeBox::Int32(1)]
+    );
+}
+
+#[test]
+fn optimized_constant_shifts_keep_runtime_semantics() {
+    assert_eq!(
+        Test::evaluated_expressions("print 1i32 << 2i32\nprint 4 >> 2").unwrap(),
+        vec![TypeBox::Int32(4), TypeBox::NonCoercedInteger(1)]
+    );
+}

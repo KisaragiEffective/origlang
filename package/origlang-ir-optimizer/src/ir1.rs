@@ -169,6 +169,28 @@ impl FoldBinaryOperatorInvocationWithConstant {
                     };
                 }
 
+                macro_rules! compare_int_literals {
+                    ($op:tt) => {{
+                        let result = match (lhs_lit, rhs_lit) {
+                            (TypedIntLiteral::Generic(lhs), TypedIntLiteral::Generic(rhs)) => {
+                                lhs $op rhs
+                            }
+                            (TypedIntLiteral::Bit64(lhs), TypedIntLiteral::Bit64(rhs)) => {
+                                lhs $op rhs
+                            }
+                            (TypedIntLiteral::Bit32(lhs), TypedIntLiteral::Bit32(rhs)) => {
+                                lhs $op rhs
+                            }
+                            (TypedIntLiteral::Bit16(lhs), TypedIntLiteral::Bit16(rhs)) => {
+                                lhs $op rhs
+                            }
+                            (TypedIntLiteral::Bit8(lhs), TypedIntLiteral::Bit8(rhs)) => lhs $op rhs,
+                            _ => unreachable!(),
+                        };
+                        TypedExpression::BooleanLiteral(result)
+                    }};
+                }
+
                 match operator {
                     // If overflowed, exit constant propagation (the behavior is unspecified, but results in a runtime error for now)
                     BinaryOperatorKind::Plus => fold_int_literals!(CheckedAdd::checked_add),
@@ -178,7 +200,27 @@ impl FoldBinaryOperatorInvocationWithConstant {
                     BinaryOperatorKind::ThreeWay => {
                         fold_int_literals!(OutputCompareResultAsSelf::compare_self)
                     }
-                    compare => Self::fold_compare_into_bool_literal(lhs_lit, rhs_lit, compare),
+                    BinaryOperatorKind::More => {
+                        compare_int_literals!(>)
+                    }
+                    BinaryOperatorKind::MoreEqual => {
+                        compare_int_literals!(>=)
+                    }
+                    BinaryOperatorKind::Less => {
+                        compare_int_literals!(<)
+                    }
+                    BinaryOperatorKind::LessEqual => {
+                        compare_int_literals!(<=)
+                    }
+                    BinaryOperatorKind::Equal => {
+                        compare_int_literals!(==)
+                    }
+                    BinaryOperatorKind::NotEqual => {
+                        compare_int_literals!(!=)
+                    }
+                    BinaryOperatorKind::ShiftLeft | BinaryOperatorKind::ShiftRight => {
+                        TypedExpression::BinaryOperator { lhs, rhs, operator, return_type }
+                    }
                 }
             } else {
                 TypedExpression::BinaryOperator {
@@ -196,7 +238,17 @@ impl FoldBinaryOperatorInvocationWithConstant {
             match operator {
                 BinaryOperatorKind::Equal => TypedExpression::BooleanLiteral(lhs_lit == rhs_lit),
                 BinaryOperatorKind::NotEqual => TypedExpression::BooleanLiteral(lhs_lit != rhs_lit),
-                _ => TypedExpression::BinaryOperator {
+                BinaryOperatorKind::Plus
+                | BinaryOperatorKind::Minus
+                | BinaryOperatorKind::Multiply
+                | BinaryOperatorKind::Divide
+                | BinaryOperatorKind::ThreeWay
+                | BinaryOperatorKind::More
+                | BinaryOperatorKind::MoreEqual
+                | BinaryOperatorKind::Less
+                | BinaryOperatorKind::LessEqual
+                | BinaryOperatorKind::ShiftLeft
+                | BinaryOperatorKind::ShiftRight => TypedExpression::BinaryOperator {
                     lhs,
                     rhs,
                     operator,
@@ -210,58 +262,6 @@ impl FoldBinaryOperatorInvocationWithConstant {
                 operator,
                 return_type,
             }
-        }
-    }
-
-    #[expect(clippy::redundant_closure_call)]
-    fn fold_compare_into_bool_literal(
-        lhs: &TypedIntLiteral,
-        rhs: &TypedIntLiteral,
-        compare: BinaryOperatorKind,
-    ) -> TypedExpression {
-        // [T, O] =>> (T, T) => O
-        macro_rules! poly_input_lambda {
-            ($closure:expr) => {
-                match (lhs, rhs) {
-                    (TypedIntLiteral::Generic(lhs), TypedIntLiteral::Generic(rhs)) => {
-                        $closure(lhs, rhs)
-                    }
-                    (TypedIntLiteral::Bit64(lhs), TypedIntLiteral::Bit64(rhs)) => {
-                        $closure(lhs, rhs)
-                    }
-                    (TypedIntLiteral::Bit32(lhs), TypedIntLiteral::Bit32(rhs)) => {
-                        $closure(lhs, rhs)
-                    }
-                    (TypedIntLiteral::Bit16(lhs), TypedIntLiteral::Bit16(rhs)) => {
-                        $closure(lhs, rhs)
-                    }
-                    (TypedIntLiteral::Bit8(lhs), TypedIntLiteral::Bit8(rhs)) => $closure(lhs, rhs),
-                    _ => unreachable!(),
-                }
-            };
-        }
-
-        match compare {
-            BinaryOperatorKind::More => {
-                poly_input_lambda!(|lhs, rhs| TypedExpression::BooleanLiteral(lhs > rhs))
-            }
-            BinaryOperatorKind::MoreEqual => {
-                poly_input_lambda!(|lhs, rhs| TypedExpression::BooleanLiteral(lhs >= rhs))
-            }
-            BinaryOperatorKind::Less => {
-                poly_input_lambda!(|lhs, rhs| TypedExpression::BooleanLiteral(lhs < rhs))
-            }
-            BinaryOperatorKind::LessEqual => {
-                poly_input_lambda!(|lhs, rhs| TypedExpression::BooleanLiteral(lhs <= rhs))
-            }
-            BinaryOperatorKind::Equal => {
-                poly_input_lambda!(|lhs, rhs| TypedExpression::BooleanLiteral(lhs == rhs))
-            }
-            BinaryOperatorKind::NotEqual => {
-                poly_input_lambda!(|lhs, rhs| TypedExpression::BooleanLiteral(lhs != rhs))
-            }
-            #[expect(clippy::panic)]
-            other => panic!("operator {other} is not supported by this function"),
         }
     }
 }

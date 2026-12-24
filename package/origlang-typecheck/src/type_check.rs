@@ -558,12 +558,10 @@ impl TryIntoTypeCheckedForm for Statement {
                 new_name,
                 replace_with,
             } => {
-                checker.ctx.borrow_mut().known_aliases.insert(
-                    new_name,
-                    checker
-                        .lower_type_signature_into_type(&replace_with)
-                        .map_err(|()| TypeCheckError::UnknownType { name: replace_with })?,
-                );
+                let ty = checker
+                    .lower_type_signature_into_type(&replace_with)
+                    .map_err(|()| TypeCheckError::UnknownType { name: replace_with })?;
+                checker.ctx.borrow_mut().known_aliases.insert(new_name, ty);
 
                 Ok(vec![])
             }
