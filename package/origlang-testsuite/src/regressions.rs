@@ -348,3 +348,31 @@ fn nested_block_can_be_a_statement_or_final_expression() {
         [1, 2, 3].map(TypeBox::NonCoercedInteger)
     );
 }
+
+#[test]
+fn reduced_performance_inputs_compile_and_run() {
+    let text = "雪".repeat(1024);
+    let prints = format!("print \"{text}\"\n").repeat(16);
+    assert_eq!(
+        Test::evaluated_expressions(&prints).unwrap(),
+        vec![TypeBox::String(text.into_boxed_str()); 16]
+    );
+
+    let mut branches = String::from("print ");
+    branches.push_str(&"if false then 0 else ".repeat(32));
+    branches.push('1');
+    assert_eq!(
+        Test::evaluated_expressions(&branches).unwrap(),
+        [TypeBox::NonCoercedInteger(1)]
+    );
+
+    let mut tuples = String::from("var t = ");
+    tuples.push_str(&"(".repeat(24));
+    tuples.push('1');
+    tuples.push_str(&", 2)".repeat(24));
+    tuples.push_str("\nprint 3");
+    assert_eq!(
+        Test::evaluated_expressions(&tuples).unwrap(),
+        [TypeBox::NonCoercedInteger(3)]
+    );
+}

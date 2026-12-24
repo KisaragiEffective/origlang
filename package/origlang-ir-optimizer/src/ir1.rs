@@ -295,7 +295,6 @@ impl FoldIfWithConstantCondition {
         {
             let condition_lit = condition.as_ref();
             if let TypedExpression::BooleanLiteral(const_cond) = condition_lit {
-                dbg!(&then);
                 if *const_cond {
                     *then
                 } else {
