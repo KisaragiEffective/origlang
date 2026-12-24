@@ -561,7 +561,7 @@ impl TryIntoTypeCheckedForm for Statement {
                 let ty = checker
                     .lower_type_signature_into_type(&replace_with)
                     .map_err(|()| TypeCheckError::UnknownType { name: replace_with })?;
-                checker.ctx.borrow_mut().known_aliases.insert(new_name, ty);
+                checker.ctx.borrow_mut().current_scope().known_aliases.insert(new_name, ty);
 
                 Ok(vec![])
             }
@@ -591,10 +591,17 @@ pub struct TypeChecker {
 
 impl TypeChecker {
     fn with_scope<T>(&self, f: impl FnOnce() -> T) -> T {
-        let outer = self.ctx.borrow().clone();
-        let result = f();
-        *self.ctx.borrow_mut() = outer;
-        result
+        struct ScopeGuard<'a>(&'a RefCell<Context>);
+
+        impl Drop for ScopeGuard<'_> {
+            fn drop(&mut self) {
+                self.0.borrow_mut().scopes.pop();
+            }
+        }
+
+        self.ctx.borrow_mut().scopes.push(TypeScope::default());
+        let _scope = ScopeGuard(&self.ctx);
+        f()
     }
 
     #[expect(clippy::result_unit_err)]
@@ -613,8 +620,10 @@ impl TypeChecker {
                 _other => self
                     .ctx
                     .borrow()
-                    .known_aliases
-                    .get(ident)
+                    .scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.known_aliases.get(ident))
                     .cloned()
                     .ok_or(()),
             },
@@ -677,6 +686,11 @@ impl TypeChecker {
 
 #[derive(Clone)]
 pub struct Context {
+    scopes: Vec<TypeScope>,
+}
+
+#[derive(Clone, Default)]
+struct TypeScope {
     known_typed_variables: HashMap<Identifier, Type>,
     known_aliases: HashMap<Identifier, Type>,
 }
@@ -685,21 +699,26 @@ impl Context {
     #[must_use]
     pub fn empty() -> Self {
         Self {
-            known_typed_variables: HashMap::new(),
-            known_aliases: HashMap::new(),
+            scopes: vec![TypeScope::default()],
         }
+    }
+
+    fn current_scope(&mut self) -> &mut TypeScope {
+        self.scopes.last_mut().expect("the root scope always exists")
     }
 
     #[expect(clippy::result_large_err)] // #739 で急に出てきた
     fn lookup_variable_type(&self, variable_name: &Identifier) -> Result<Type, TypeCheckError> {
-        self.known_typed_variables
-            .get(variable_name)
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.known_typed_variables.get(variable_name))
             .cloned()
             .ok_or_else(|| TypeCheckError::UndefinedIdentifier(variable_name.clone()))
     }
 
     fn add_known_variable(&mut self, variable_ident: Identifier, tp: Type) {
         debug!("proved: {variable_ident}: {tp}");
-        self.known_typed_variables.insert(variable_ident, tp);
+        self.current_scope().known_typed_variables.insert(variable_ident, tp);
     }
 }

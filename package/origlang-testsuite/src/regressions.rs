@@ -376,3 +376,14 @@ fn reduced_performance_inputs_compile_and_run() {
         [TypeBox::NonCoercedInteger(3)]
     );
 }
+
+#[test]
+fn aliases_inside_blocks_shadow_without_escaping() {
+    let src = "type A = Int32\nblock\ntype B = A\ntype A = Bool\nvar x: A = true\nvar y: B = 1i32\nprint x\nprint y\nend\nvar x: A = 2i32\nprint x";
+    assert_eq!(
+        Test::evaluated_expressions(src).unwrap(),
+        [TypeBox::Boolean(true), TypeBox::Int32(1), TypeBox::Int32(2)]
+    );
+    let src = "block\ntype A = Bool\nend\nvar x: A = true";
+    assert!(matches!(Test::evaluated_expressions(src), Err(TestFailureCause::TypeChecker(_))));
+}
