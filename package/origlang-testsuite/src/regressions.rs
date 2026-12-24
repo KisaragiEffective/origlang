@@ -235,6 +235,13 @@ fn eof_uses_the_end_of_the_source() {
     assert_eq!(err.kind(), &ParserErrorInner::UnclosedBlock);
     assert_eq!(*err.position(), SourcePosition::try_new((4, 3)).unwrap());
 
+    for src in ["block\nprint", "print block\nprint", "print block\n1 +"] {
+        let Err(TestFailureCause::Parser(err)) = Test::ast(src) else {
+            panic!("expected an unclosed block error for {src:?}");
+        };
+        assert_eq!(err.kind(), &ParserErrorInner::UnclosedBlock, "{src:?}");
+    }
+
     assert!(Test::ast("\n\n  ").unwrap().statement.is_empty());
     assert_eq!(Test::ast("print 1\n// 末尾").unwrap().statement.len(), 2);
     assert_eq!(Test::ast("print \"雪@\"").unwrap().statement.len(), 1);

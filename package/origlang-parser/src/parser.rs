@@ -93,6 +93,17 @@ impl Parser {
         ParserError::new(ParserErrorInner::UnclosedBlock, self.lexer.last_position)
     }
 
+    fn block_parse_error(&self, error: ParserError) -> ParserError {
+        match error.kind() {
+            ParserErrorInner::EndOfFileError
+            | ParserErrorInner::UnexpectedToken {
+                unmatch: Token::EndOfFile,
+                ..
+            } => self.unclosed_block(),
+            _ => error,
+        }
+    }
+
     fn parse_statement(&self) -> Result<Statement, ParserError> {
         let head1 = self.lexer.peek().ok_or_else(|| {
             ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
@@ -521,7 +532,10 @@ impl Parser {
                     self.lexer.next();
                     break;
                 }
-                Some(_) => statements.push(self.parse_statement()?),
+                Some(_) => statements.push(
+                    self.parse_statement()
+                        .map_err(|error| self.block_parse_error(error))?,
+                ),
                 None => return Err(self.unclosed_block()),
             }
         }
@@ -557,15 +571,13 @@ impl Parser {
                     Token::KeywordBlock => {
                         // A nested block can be either a statement or the final expression.
                         match self.lexer.parse_fallible(|| self.parse_statement()) {
-                            Ok(statement) => statement,
+                            Ok(statement) => Ok(statement),
                             Err(statement_error) => {
                                 return self.parse_block_result(statements).map_err(
                                     |expression_error| {
-                                        let position = |err: &ParserError| {
-                                            let pos = err.position();
-                                            (pos.line, pos.column)
-                                        };
-                                        if position(&expression_error) >= position(&statement_error)
+                                        let statement_error =
+                                            self.block_parse_error(statement_error);
+                                        if expression_error.position() >= statement_error.position()
                                         {
                                             expression_error
                                         } else {
@@ -582,15 +594,16 @@ impl Parser {
                             .peek_next()
                             .is_some_and(|next| next.data == Token::SymEq) =>
                     {
-                        self.parse_statement()?
+                        self.parse_statement()
                     }
                     Token::VarKeyword
                     | Token::KeywordPrint
                     | Token::KeywordExit
                     | Token::KeywordType
-                    | Token::Comment { .. } => self.parse_statement()?,
+                    | Token::Comment { .. } => self.parse_statement(),
                     _ => break,
-                };
+                }
+                .map_err(|error| self.block_parse_error(error))?;
                 statements.push(statement);
                 self.skip_newlines();
             }
@@ -601,7 +614,10 @@ impl Parser {
     }
 
     fn parse_block_result(&self, statements: Vec<Statement>) -> Result<Expression, ParserError> {
-        let final_expression = Box::new(self.parse_lowest_precedence_expression()?);
+        let final_expression = Box::new(
+            self.parse_lowest_precedence_expression()
+                .map_err(|error| self.block_parse_error(error))?,
+        );
         self.consume_if(&Token::NewLine);
         if self.lexer.peek().is_none() {
             return Err(self.unclosed_block());
