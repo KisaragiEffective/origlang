@@ -19,6 +19,11 @@ impl TokenStream {
         self.concrete.get(self.current_index.get())
     }
 
+    /// Returns the token after the current one without advancing the stream.
+    pub fn peek_next(&self) -> Option<&Pointed<Token>> {
+        self.concrete.get(self.current_index.get() + 1)
+    }
+
     pub const fn end_of_file_token(&self) -> Pointed<Token> {
         Pointed {
             data: Token::EndOfFile,

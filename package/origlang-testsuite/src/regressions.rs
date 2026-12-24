@@ -307,3 +307,44 @@ fn exit_stops_the_program_at_any_block_depth() {
         [TypeBox::NonCoercedInteger(2)]
     );
 }
+
+#[test]
+fn malformed_committed_syntax_reports_the_inner_error() {
+    use origlang_parser::error::ParserErrorInner;
+
+    for src in [
+        "print (1, 2, _)\n",
+        "block\nprint _\nend",
+        "print block\nprint _\n42\nend",
+        "print block\na = _\n42\nend",
+    ] {
+        let Err(TestFailureCause::Parser(err)) = Test::ast(src) else {
+            panic!("expected a parser error for {src:?}");
+        };
+        assert_eq!(
+            err.kind(),
+            &ParserErrorInner::UnderscoreCanNotBeRightHandExpression,
+            "{src:?}"
+        );
+    }
+
+    for src in ["var x: (Int32) = 1i32", "type T = (Int32)"] {
+        let Err(TestFailureCause::Parser(err)) = Test::ast(src) else {
+            panic!("expected a parser error for {src:?}");
+        };
+        assert!(matches!(
+            err.kind(),
+            ParserErrorInner::InsufficientElementsForTupleLiteral(_)
+        ));
+    }
+    assert!(Test::ast("var (a, (b, ) = (1, 2)").is_err());
+}
+
+#[test]
+fn nested_block_can_be_a_statement_or_final_expression() {
+    let src = "print block\nblock\nprint 1\nend\nblock\nprint 2\n3\nend\nend";
+    assert_eq!(
+        Test::evaluated_expressions(src).unwrap(),
+        [1, 2, 3].map(TypeBox::NonCoercedInteger)
+    );
+}

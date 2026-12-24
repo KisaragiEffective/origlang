@@ -1,4 +1,4 @@
-use origlang_ast::{SinglePattern, RootAst, Statement, TypeSignature};
+use origlang_ast::{RootAst, SinglePattern, Statement, TypeSignature};
 use origlang_lexer::token::internal::DisplayToken;
 use origlang_lexer::token::Token;
 use origlang_lexer::Lexer;
@@ -10,7 +10,7 @@ use crate::error::ParserErrorInner::EndOfFileError;
 use crate::error::{ParserError, ParserErrorInner, UnexpectedTupleLiteralElementCount};
 use crate::recover::PartiallyParseFixCandidate;
 use derive_more::Display;
-use log::{debug, warn};
+use log::debug;
 use num_traits::Bounded;
 use origlang_ast::after_parse::{BinaryOperatorKind, Expression};
 use origlang_token_stream::TokenStream;
@@ -78,7 +78,9 @@ impl Parser {
             statements.push(self.parse_statement()?);
             self.skip_newlines();
         }
-        Ok(RootAst { statement: statements })
+        Ok(RootAst {
+            statement: statements,
+        })
     }
 
     fn skip_newlines(&self) {
@@ -138,18 +140,7 @@ impl Parser {
                 };
 
                 self.read_and_consume_or_report_unexpected_token(&Token::SymEq)?;
-                let Ok(replace_with) = self.lexer.parse_fallible(|| self.parse_type()) else {
-                    let p = self
-                        .lexer
-                        .peek()
-                        .unwrap_or(&self.lexer.end_of_file_token())
-                        .clone();
-                    return Err(Self::create_unexpected_token_error(
-                        TokenKind::StartOfTypeSignature,
-                        p.data,
-                        p.position,
-                    ));
-                };
+                let replace_with = self.parse_type()?;
 
                 Statement::TypeAliasDeclaration {
                     new_name: aliased.clone(),
@@ -174,7 +165,8 @@ impl Parser {
                 ParserErrorInner::PartiallyParsed {
                     hint: vec![PartiallyParseFixCandidate::InsertAfter {
                         tokens: vec![Token::NewLine].into_boxed_slice(),
-                    }].into_boxed_slice(),
+                    }]
+                    .into_boxed_slice(),
                     intermediate_state: Box::new([]),
                 },
                 next.map_or(self.lexer.last_position, |x| x.position),
@@ -215,31 +207,7 @@ impl Parser {
                         suffix: suffix.map(std::convert::Into::into),
                     })
             }
-            Token::SymLeftPar => {
-                assert_eq!(self.lexer.peek().map(|x| &x.data), Some(&Token::SymLeftPar));
-                self.lexer.next();
-                // FIXME: (1 == 2)を受け付けない
-                if self
-                    .lexer
-                    .peek()
-                    .ok_or_else(|| {
-                        ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                    })?
-                    .data
-                    == Token::SymRightPar
-                {
-                    self.lexer.next();
-                    Ok(Expression::UnitLiteral)
-                } else if let Ok(expr_tuple) =
-                    self.lexer.parse_fallible(|| self.parse_tuple_expression())
-                {
-                    Ok(expr_tuple)
-                } else {
-                    let inner_expression = self.parse_lowest_precedence_expression()?;
-                    self.read_and_consume_or_report_unexpected_token(&Token::SymRightPar)?;
-                    Ok(inner_expression)
-                }
-            }
+            Token::SymLeftPar => self.parse_parenthesized_expression(),
             Token::KeywordTrue => {
                 self.lexer.next();
                 Ok(Expression::BooleanLiteral(true))
@@ -261,69 +229,43 @@ impl Parser {
         }
     }
 
-    fn parse_tuple_expression(&self) -> Result<Expression, ParserError> {
-        self.lexer.parse_fallible(|| {
-            debug!("expr:tuple");
-
-            let mut buf = vec![];
-            while let Ok(e) = self.parse_lowest_precedence_expression() {
-                buf.push(e);
-                let peek = self.lexer.peek().ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?;
-                if peek.data == Token::SymRightPar {
-                    self.lexer.next();
-                    break;
-                } else if peek.data != Token::SymComma {
-                    return Err(Self::create_unexpected_token_error(
-                        TokenKind::Only(Token::SymComma.display()),
-                        peek.data.clone(),
-                        peek.position,
-                    ));
-                }
-
-                self.lexer.next();
-            }
-
-            let bl = buf.len();
-
-            if bl == 0 {
-                // disallow ()
-                return Err(ParserError::new(
-                    ParserErrorInner::InsufficientElementsForTupleLiteral(
-                        UnexpectedTupleLiteralElementCount::Zero,
-                    ),
-                    self.lexer
-                        .peek()
-                        .ok_or_else(|| {
-                            ParserError::new(
-                                ParserErrorInner::EndOfFileError,
-                                self.lexer.last_position,
-                            )
-                        })?
-                        .position,
-                ));
-            } else if bl == 1 {
-                // disallow (expr)
-                return Err(ParserError::new(
-                    ParserErrorInner::InsufficientElementsForTupleLiteral(
-                        UnexpectedTupleLiteralElementCount::One,
-                    ),
-                    self.lexer
-                        .peek()
-                        .ok_or_else(|| {
-                            ParserError::new(
-                                ParserErrorInner::EndOfFileError,
-                                self.lexer.last_position,
-                            )
-                        })?
-                        .position,
-                ));
-            }
-
-            Ok(Expression::Tuple { expressions: buf })
-        })
+    fn consume_if(&self, expected: &Token) -> bool {
+        if self
+            .lexer
+            .peek()
+            .is_some_and(|token| &token.data == expected)
+        {
+            self.lexer.next();
+            true
+        } else {
+            false
+        }
     }
+
+    fn parse_parenthesized_expression(&self) -> Result<Expression, ParserError> {
+        self.lexer.next(); // `(`
+        if self.consume_if(&Token::SymRightPar) {
+            return Ok(Expression::UnitLiteral);
+        }
+
+        let first = self.parse_lowest_precedence_expression()?;
+        if !self.consume_if(&Token::SymComma) {
+            self.read_and_consume_or_report_unexpected_token(&Token::SymRightPar)?;
+            return Ok(first);
+        }
+
+        let mut expressions = vec![first];
+        loop {
+            expressions.push(self.parse_lowest_precedence_expression()?);
+            if !self.consume_if(&Token::SymComma) {
+                break;
+            }
+        }
+
+        self.read_and_consume_or_report_unexpected_token(&Token::SymRightPar)?;
+        Ok(Expression::Tuple { expressions })
+    }
+
     /// Parses a left-associative chain whose operands come from the next tighter tier.
     fn parse_binary_chain(
         &self,
@@ -331,7 +273,11 @@ impl Parser {
         operator_kind: impl Fn(&Token) -> Option<BinaryOperatorKind>,
     ) -> Result<Expression, ParserError> {
         let mut expression = parse_operand(self)?;
-        while let Some(operator) = self.lexer.peek().and_then(|token| operator_kind(&token.data)) {
+        while let Some(operator) = self
+            .lexer
+            .peek()
+            .and_then(|token| operator_kind(&token.data))
+        {
             self.lexer.next();
             expression = Expression::binary(operator, expression, parse_operand(self)?);
         }
@@ -461,61 +407,21 @@ impl Parser {
         match maybe_tp {
             Token::Identifier { inner } => Ok(inner.clone().into()),
             Token::SymLeftPar => {
-                debug!("type:tuple");
-                self.lexer.parse_fallible(|| {
-                    let mut vec = vec![];
+                let mut types = vec![self.parse_type()?];
+                while self.consume_if(&Token::SymComma) {
+                    types.push(self.parse_type()?);
+                }
+                self.read_and_consume_or_report_unexpected_token(&Token::SymRightPar)?;
 
-                    loop {
-                        let x = self.parse_type()?;
-                        debug!("`- {x:?}");
-                        vec.push(x);
-                        debug!(
-                            "{:?}",
-                            self.lexer
-                                .peek()
-                                .ok_or_else(|| ParserError::new(
-                                    ParserErrorInner::EndOfFileError,
-                                    self.lexer.last_position
-                                ))?
-                                .data
-                        );
-                        if self
-                            .lexer
-                            .peek()
-                            .ok_or_else(|| {
-                                ParserError::new(
-                                    ParserErrorInner::EndOfFileError,
-                                    self.lexer.last_position,
-                                )
-                            })?
-                            .data
-                            != Token::SymComma
-                        {
-                            break;
-                        }
-
-                        self.lexer.next();
-                    }
-
-                    debug!("type:tuple:accumulator = {vec:?}");
-
-                    self.read_and_consume_or_report_unexpected_token(&Token::SymRightPar)?;
-
-                    if vec.len() < 2 {
-                        let l = vec.len();
-                        warn!("type:tuple = error (not enough length = {l})");
-                        Err(ParserError::new(
-                            ParserErrorInner::InsufficientElementsForTupleLiteral(match l {
-                                0 => UnexpectedTupleLiteralElementCount::Zero,
-                                1 => UnexpectedTupleLiteralElementCount::One,
-                                _ => unreachable!(),
-                            }),
-                            *position,
-                        ))
-                    } else {
-                        Ok(TypeSignature::Tuple(vec))
-                    }
-                })
+                if types.len() == 1 {
+                    return Err(ParserError::new(
+                        ParserErrorInner::InsufficientElementsForTupleLiteral(
+                            UnexpectedTupleLiteralElementCount::One,
+                        ),
+                        *position,
+                    ));
+                }
+                Ok(TypeSignature::Tuple(types))
             }
             other_token => Err(Self::create_unexpected_token_error(
                 TokenKind::StartOfTypeSignature,
@@ -530,30 +436,11 @@ impl Parser {
         self.read_and_consume_or_report_unexpected_token(&Token::VarKeyword)?;
         let pattern = self.parse_atomic_pattern()?;
 
-        // optionally, allow type annotation
-        let type_annotation = self
-            .lexer
-            .parse_fallible(|| {
-                match self.lexer.peek() {
-                    Some(Pointed {
-                        data: Token::SymColon,
-                        ..
-                    }) => {}
-                    _ => return Err(()),
-                }
-
-                self.lexer.next();
-
-                // FIXME: discarding error
-                let x = self.parse_type().map_err(|e| {
-                    warn!("{e:?}");
-                })?;
-
-                Ok(x)
-            })
-            .ok();
-
-        debug!("decl:var:annotation: {type_annotation:?}");
+        let type_annotation = if self.consume_if(&Token::SymColon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
 
         self.read_and_consume_or_report_unexpected_token(&Token::SymEq)?;
         debug!("decl:var:expr");
@@ -662,59 +549,84 @@ impl Parser {
             self.read_and_consume_or_report_unexpected_token(&Token::NewLine)?;
             self.skip_newlines();
             let mut statements = vec![];
-            while let Ok(v) = self.lexer.parse_fallible(|| self.parse_statement()) {
-                statements.push(v);
+            loop {
+                let Some(token) = self.lexer.peek() else {
+                    return Err(self.unclosed_block());
+                };
+                let statement = match &token.data {
+                    Token::KeywordBlock => {
+                        // A nested block can be either a statement or the final expression.
+                        match self.lexer.parse_fallible(|| self.parse_statement()) {
+                            Ok(statement) => statement,
+                            Err(statement_error) => {
+                                return self.parse_block_result(statements).map_err(
+                                    |expression_error| {
+                                        let position = |err: &ParserError| {
+                                            let pos = err.position();
+                                            (pos.line, pos.column)
+                                        };
+                                        if position(&expression_error) >= position(&statement_error)
+                                        {
+                                            expression_error
+                                        } else {
+                                            statement_error
+                                        }
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    Token::Identifier { .. }
+                        if self
+                            .lexer
+                            .peek_next()
+                            .is_some_and(|next| next.data == Token::SymEq) =>
+                    {
+                        self.parse_statement()?
+                    }
+                    Token::VarKeyword
+                    | Token::KeywordPrint
+                    | Token::KeywordExit
+                    | Token::KeywordType
+                    | Token::Comment { .. } => self.parse_statement()?,
+                    _ => break,
+                };
+                statements.push(statement);
                 self.skip_newlines();
             }
-            if self.lexer.peek().is_none() {
-                return Err(self.unclosed_block());
-            }
-            let final_expression = Box::new(self.parse_lowest_precedence_expression()?);
-            if self.lexer.peek().is_some_and(|token| token.data == Token::NewLine) {
-                self.lexer.next();
-            }
-            if self.lexer.peek().is_none() {
-                return Err(self.unclosed_block());
-            }
-            self.read_and_consume_or_report_unexpected_token(&Token::KeywordEnd)?;
-            Ok(Expression::Block {
-                intermediate_statements: statements,
-                final_expression,
-            })
+            self.parse_block_result(statements)
         } else {
             self.parse_if_expression()
         }
+    }
+
+    fn parse_block_result(&self, statements: Vec<Statement>) -> Result<Expression, ParserError> {
+        let final_expression = Box::new(self.parse_lowest_precedence_expression()?);
+        self.consume_if(&Token::NewLine);
+        if self.lexer.peek().is_none() {
+            return Err(self.unclosed_block());
+        }
+        self.read_and_consume_or_report_unexpected_token(&Token::KeywordEnd)?;
+        Ok(Expression::Block {
+            intermediate_statements: statements,
+            final_expression,
+        })
     }
 
     fn parse_tuple_destruct_pattern(&self) -> Result<SinglePattern, ParserError> {
         debug!("pattern:tuple");
         self.read_and_consume_or_report_unexpected_token(&Token::SymLeftPar)?;
 
-        let mut v = vec![];
-
-        while let Ok(pattern) = self.parse_atomic_pattern() {
-            debug!("pattern:tuple[{}] = {pattern:?}", v.len());
-            v.push(pattern);
-
-            if self
-                .lexer
-                .peek()
-                .ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?
-                .data
-                == Token::SymRightPar
-            {
-                debug!("pattern:tuple:end");
+        let mut patterns = vec![];
+        while !self.consume_if(&Token::SymRightPar) {
+            patterns.push(self.parse_atomic_pattern()?);
+            if !self.consume_if(&Token::SymComma) {
+                self.read_and_consume_or_report_unexpected_token(&Token::SymRightPar)?;
                 break;
             }
-
-            self.read_and_consume_or_report_unexpected_token(&Token::SymComma)?;
         }
 
-        self.read_and_consume_or_report_unexpected_token(&Token::SymRightPar)?;
-
-        Ok(SinglePattern::Tuple(v))
+        Ok(SinglePattern::Tuple(patterns))
     }
 
     fn parse_atomic_pattern(&self) -> Result<SinglePattern, ParserError> {
