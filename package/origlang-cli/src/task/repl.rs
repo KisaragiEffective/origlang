@@ -10,7 +10,6 @@ use origlang_platform::CTRL_D_NL;
 use origlang_runtime::{PrintToStdout, Runtime};
 use origlang_typecheck::type_check::TypeChecker;
 use origlang_typesystem_model::TypedRootAst;
-use std::fmt::{Debug, Display};
 use std::io::{stdout, Write};
 use std::ops::Range;
 
@@ -19,12 +18,12 @@ struct Dummy((), Source);
 impl ariadne::Cache<()> for Dummy {
     type Storage = String;
 
-    fn fetch(&mut self, _id: &()) -> Result<&Source, Box<dyn Debug + '_>> {
-        Ok(&self.1)
+    fn fetch(&mut self, _id: &()) -> Result<&Source, impl std::fmt::Debug> {
+        Ok::<_, std::convert::Infallible>(&self.1)
     }
 
-    fn display<'a>(&self, _id: &'a ()) -> Option<Box<dyn Display + 'a>> {
-        None
+    fn display<'a>(&self, _id: &'a ()) -> Option<impl std::fmt::Display + 'a> {
+        None::<String>
     }
 }
 
@@ -113,10 +112,13 @@ impl Task for Repl {
                             ParserErrorInner::UnderscoreCanNotBeRightHandExpression => 12,
                         };
 
-                        let d = Report::<Range<usize>>::build(ReportKind::Error, (), error_offset)
-                            .with_code(format!("E{error_code}"))
-                            .with_message(error.to_string())
-                            .finish();
+                        let d = Report::<Range<usize>>::build(
+                            ReportKind::Error,
+                            error_offset..error_offset,
+                        )
+                        .with_code(format!("E{error_code}"))
+                        .with_message(error.to_string())
+                        .finish();
 
                         d.write(Dummy((), Source::from(line)), std::io::stderr())
                             .expect("TODO: panic message");
