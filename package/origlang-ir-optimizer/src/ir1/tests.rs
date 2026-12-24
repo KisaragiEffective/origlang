@@ -105,3 +105,38 @@ fn cut_down_after_exit() {
 
     assert_eq!(opt_output, [IR1::Exit]);
 }
+
+#[test]
+fn exit_elimination_keeps_programs_without_exit() {
+    use crate::preset::{NoOptimization, OptimizationPreset};
+
+    let input = || vec![IR1::PushScope, IR1::PopScope];
+    assert_eq!(EliminateAfterExit(input()).optimize(), input());
+    let input = || vec![IR1::Exit, IR1::PushScope];
+    assert_eq!(NoOptimization.optimize(input()), input());
+}
+
+#[test]
+fn folds_values_nested_inside_discarded_tuple_extraction() {
+    let literal = |value| TypedExpression::IntLiteral(TypedIntLiteral::Generic(value));
+    let extraction = |value| TypedExpression::ExtractTuple {
+        expr: Box::new(TypedExpression::Tuple {
+            expressions: vec![value, literal(0)],
+        }),
+        index: 0,
+    };
+    let input = IR1::EvalAndForget {
+        expression: extraction(TypedExpression::BinaryOperator {
+            lhs: Box::new(literal(1)),
+            rhs: Box::new(literal(2)),
+            operator: BinaryOperatorKind::Plus,
+            return_type: Type::GenericInteger,
+        }),
+    };
+    assert_eq!(
+        FoldBinaryOperatorInvocationWithConstant(vec![input]).optimize(),
+        [IR1::EvalAndForget {
+            expression: extraction(literal(3))
+        }]
+    );
+}

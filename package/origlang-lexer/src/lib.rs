@@ -9,7 +9,7 @@ pub mod token;
 use std::cell::Cell;
 
 use self::error::LexerError;
-use crate::boundary::{Utf8CharBoundaryStartByte, Utf8CharStride};
+use crate::boundary::Utf8CharBoundaryStartByte;
 use crate::error::OutOfRangeError;
 use crate::token::{TemporalLexerUnwindToken, Token};
 use log::{debug, trace, warn};
@@ -161,27 +161,13 @@ impl Lexer<'_> {
             })
             // dont eager evaluate
             .unwrap_or_else(|| {
-                fn current_char(this: &Lexer) -> Result<char, LexerError> {
-                    let current_boundary = this.source_bytes_nth.get();
-                    let index = current_boundary.as_usize();
-                    let stride = this.current_char_stride()?;
-
-                    let s = unsafe {
-                        this.source
-                            .get_unchecked(index..(index + stride.as_usize()))
-                    };
-
-                    #[expect(clippy::or_fun_call)] // latter is fine because it does not cost
-                    let c = s.chars().next().ok_or(this.report_out_of_range_error())?;
-
-                    Ok(c)
-                }
-
-                Token::UnexpectedChar {
-                    // TODO: this is cold path, so may convert boundary to char_nth.
-                    index: self.source_bytes_nth.get(),
-                    char: current_char(self).expect("unexpected_char"),
-                }
+                let index = self.source_bytes_nth.get();
+                let char = self.source[index.as_usize()..]
+                    .chars()
+                    .next()
+                    .expect("non-EOF input");
+                self.advance_bytes(char.len_utf8());
+                Token::UnexpectedChar { index, char }
             });
 
         v
@@ -270,12 +256,14 @@ impl Lexer<'_> {
 
     fn scan_string_literal(&self) -> Token {
         let start = self.source_bytes_nth.get().as_usize();
-        let rel_pos = self.source[start..]
-            .find('"')
-            .unwrap_or(self.source.len() - start);
+        let remaining = &self.source[start..];
+        let Some(rel_pos) = remaining.find('"') else {
+            self.advance_bytes(remaining.len());
+            return Token::UnterminatedString;
+        };
         self.advance_bytes(rel_pos + 1);
 
-        let s = self.source[start..(start + rel_pos)].to_string().into_boxed_str();
+        let s = remaining[..rel_pos].into();
         Token::StringLiteral(s)
     }
 
@@ -350,35 +338,14 @@ impl Lexer<'_> {
 
     fn scan_line_comment(&self) -> Token {
         let start = self.source_bytes_nth.get().as_usize();
-        let rel_pos = self.source[start..].find('\n').unwrap_or(self.source.len());
+        let remaining = &self.source[start..];
+        let rel_pos = remaining.find('\n').unwrap_or(remaining.len());
         self.advance_bytes(rel_pos);
 
         let content = self.source[start..(start + rel_pos)].into();
         Token::Comment {
             content: Comment { content },
         }
-    }
-
-    const fn current_char_stride(&self) -> Result<Utf8CharStride, LexerError> {
-        let current_boundary = self.source_bytes_nth.get();
-        let index = current_boundary.as_usize();
-        let heading_byte = self.source.as_bytes()[index];
-
-        let stride = if heading_byte <= 0x7F {
-            Utf8CharStride::One
-        } else if heading_byte & 0b1111_0000 == 0b1111_0000 {
-            Utf8CharStride::Four
-        } else if heading_byte & 0b1110_0000 == 0b1110_0000 {
-            Utf8CharStride::Three
-        } else if heading_byte & 0b1100_0000 == 0b1100_0000 {
-            Utf8CharStride::Two
-        } else {
-            return Err(LexerError::MalformedAsUtf8 {
-                boundary: current_boundary,
-            });
-        };
-
-        Ok(stride)
     }
 
     const fn reached_end(&self) -> bool {

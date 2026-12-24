@@ -49,6 +49,8 @@ pub enum ParserErrorInner {
     StatementTerminationError,
     #[error("EOF Error")]
     EndOfFileError,
+    #[error("unclosed block: expected `end` before EOF")]
+    UnclosedBlock,
     #[error("Expected {pat}, but got {unmatch:?}")]
     UnexpectedToken { pat: TokenKind, unmatch: Token },
     #[error("Incomplete program snippet. Check hint for fix candidates. hint:{hint:?} state:{intermediate_state:?}")]

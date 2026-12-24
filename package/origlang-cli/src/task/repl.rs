@@ -110,6 +110,7 @@ impl Task for Repl {
                             ParserErrorInner::PartiallyParsed { .. } => 10,
                             ParserErrorInner::InsufficientElementsForTupleLiteral(_) => 11,
                             ParserErrorInner::UnderscoreCanNotBeRightHandExpression => 12,
+                            ParserErrorInner::UnclosedBlock => 13,
                         };
 
                         let d = Report::<Range<usize>>::build(

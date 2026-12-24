@@ -15,11 +15,7 @@ pub struct NoOptimization;
 
 impl OptimizationPreset<IR1> for NoOptimization {
     fn optimize(&self, seq: Vec<IR1>) -> Vec<IR1> {
-        #[expect(unused_imports)]
-        use crate::ir1::EliminateAfterExit;
-
-        seq.pipe(EliminateAfterExit)
-            .pipe(EliminateAfterExit::optimize)
+        seq
     }
 }
 

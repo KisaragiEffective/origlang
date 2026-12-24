@@ -14,11 +14,13 @@ use origlang_ir::{CompiledTypedExpression, IR2};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::{Debug, Display, Formatter};
-use tap::Conv;
 use thiserror::Error;
 use origlang_type_stringify::write_comma_separated_items;
 use crate::invoke_once::InvokeOnce;
-use origlang_typesystem_model::{DisplayRecordType, Type, TypedFloatLiteral, TypedIntLiteral};
+use origlang_typesystem_model::{
+    DisplayRecordType, IntegerBinaryResult, IntegerEvaluation, Type, TypedFloatLiteral,
+    TypedIntLiteral,
+};
 
 #[derive(From)]
 pub struct Coerced(i64);
@@ -207,48 +209,58 @@ impl Runtime {
 
     /// Start runtime. Never returns until execution is completed.
     pub fn start<'s: 'o, 'o>(&'s self, seq: &[IR2]) -> &'o RefCell<dyn OutputAccumulator> {
-        // info!("{ast:?}", ast = &ast);
-        let x = seq;
-        // info!("{x:?}", x = &x);
-        x.iter().for_each(|x| self.invoke(x));
+        self.execute(seq);
         &self.o
     }
 
     pub fn execute(&self, ir: &[IR2]) {
-        ir.iter().for_each(|x| self.invoke(x));
+        Self::finish_execution(self.execute_sequence(ir));
     }
 
     pub fn invoke(&self, ir: &IR2) {
+        Self::finish_execution(self.execute_instruction(ir));
+    }
+
+    fn finish_execution(result: Result<(), RuntimeError>) {
+        match result {
+            Ok(()) | Err(RuntimeError::Exited) => {}
+            Err(error) => panic!("runtime exception: {error}"),
+        }
+    }
+
+    fn execute_sequence(&self, ir: &[IR2]) -> Result<(), RuntimeError> {
+        let initial_depth = self.scopes.borrow().len();
+        let result = ir.iter().try_for_each(|instruction| self.execute_instruction(instruction));
+        if result.is_err() {
+            let mut scopes = self.scopes.borrow_mut();
+            let scopes_to_pop = scopes.len().saturating_sub(initial_depth);
+            scopes.drain(..scopes_to_pop);
+        }
+        result
+    }
+
+    fn execute_instruction(&self, ir: &IR2) -> Result<(), RuntimeError> {
         match ir {
             IR2::Output(e) => {
-                self.o
-                    .as_ref()
-                    .borrow_mut()
-                    .output(e.evaluate(self).expect("runtime exception"));
+                let value = e.evaluate(self)?;
+                self.o.borrow_mut().output(value);
             }
             IR2::UpdateVariable { ident, value } => {
-                self.upsert_member_to_current_scope(
-                    ident.clone(),
-                    value.evaluate(self).expect("self exception"),
-                );
+                self.upsert_member_to_current_scope(ident.clone(), value.evaluate(self)?);
             }
-            IR2::PushScope => {
-                self.push_scope();
-            }
-            IR2::PopScope => {
-                self.pop_scope();
-            }
+            IR2::PushScope => self.push_scope(),
+            IR2::PopScope => self.pop_scope(),
             IR2::Exit => {
-                if let Some(x) = self.on_exit.as_ref() {
-                    x.try_get()
-                        .expect("exit receiver is already called!")
-                        .on_exit();
+                if let Some(receiver) = self.on_exit.as_ref().and_then(|x| x.try_get().ok()) {
+                    receiver.on_exit();
                 }
+                return Err(RuntimeError::Exited);
             }
             IR2::EvalAndForget { expression } => {
-                self.evaluate(expression).expect("runtime exception");
+                self.evaluate(expression)?;
             }
         }
+        Ok(())
     }
 
     /// # Errors
@@ -285,6 +297,9 @@ impl Runtime {
 #[derive(Error, Debug, Eq, PartialEq)]
 #[expect(clippy::module_name_repetitions)]
 pub enum RuntimeError {
+    /// Evaluation was interrupted by an explicit `exit` instruction.
+    #[error("program exited")]
+    Exited,
     #[error("variable {identifier} is not defined in current scope")]
     UndefinedVariable { identifier: Identifier },
 }
@@ -296,62 +311,29 @@ pub trait CanBeEvaluated {
     fn evaluate(&self, runtime: &Runtime) -> EvaluateResult;
 }
 
-macro_rules! f {
-    ($lhs:ident, $operator:expr, $rhs:ident) => {{
-        let lhs = $lhs;
-        let rhs = $rhs;
-        let ret = match $operator {
-            BinaryOperatorKind::Plus => (lhs.wrapping_add(rhs)).into(),
-            BinaryOperatorKind::Minus => (lhs.wrapping_sub(rhs)).into(),
-            BinaryOperatorKind::Multiply => (lhs.wrapping_mul(rhs)).into(),
-            BinaryOperatorKind::Divide => (lhs.wrapping_div(rhs)).into(),
-            BinaryOperatorKind::More => (lhs > rhs).into(),
-            BinaryOperatorKind::MoreEqual => (lhs >= rhs).into(),
-            BinaryOperatorKind::Less => (lhs < rhs).into(),
-            BinaryOperatorKind::LessEqual => (lhs <= rhs).into(),
-            BinaryOperatorKind::ShiftLeft => (lhs << rhs).into(),
-            BinaryOperatorKind::ShiftRight => (lhs >> rhs).into(),
-            BinaryOperatorKind::ThreeWay => {
-                match lhs.cmp(&rhs) {
-                    ::std::cmp::Ordering::Less => -1,
-                    ::std::cmp::Ordering::Equal => 0,
-                    ::std::cmp::Ordering::Greater => 1,
-                }
-            }
-            .into(),
-            BinaryOperatorKind::Equal | BinaryOperatorKind::NotEqual => unreachable!(),
-        };
+impl From<TypedIntLiteral> for TypeBox {
+    fn from(value: TypedIntLiteral) -> Self {
+        match value {
+            TypedIntLiteral::Generic(value) => Self::NonCoercedInteger(value),
+            TypedIntLiteral::Bit64(value) => Self::Int64(value),
+            TypedIntLiteral::Bit32(value) => Self::Int32(value),
+            TypedIntLiteral::Bit16(value) => Self::Int16(value),
+            TypedIntLiteral::Bit8(value) => Self::Int8(value),
+        }
+    }
+}
 
-        Ok(ret)
-    }};
-    ($lhs:ident, $operator:expr, $rhs:ident as $intermediate:ty) => {{
-        let lhs = $lhs;
-        let rhs = $rhs;
-        let ret = match $operator {
-            BinaryOperatorKind::Plus => (lhs.wrapping_add(rhs)).conv::<$intermediate>().into(),
-            BinaryOperatorKind::Minus => (lhs.wrapping_sub(rhs)).conv::<$intermediate>().into(),
-            BinaryOperatorKind::Multiply => (lhs.wrapping_mul(rhs)).conv::<$intermediate>().into(),
-            BinaryOperatorKind::Divide => (lhs.wrapping_div(rhs)).conv::<$intermediate>().into(),
-            BinaryOperatorKind::More => (lhs > rhs).into(),
-            BinaryOperatorKind::MoreEqual => (lhs >= rhs).into(),
-            BinaryOperatorKind::Less => (lhs < rhs).into(),
-            BinaryOperatorKind::LessEqual => (lhs <= rhs).into(),
-            BinaryOperatorKind::ShiftLeft => (lhs << rhs).conv::<$intermediate>().into(),
-            BinaryOperatorKind::ShiftRight => (lhs >> rhs).conv::<$intermediate>().into(),
-            BinaryOperatorKind::ThreeWay => {
-                match lhs.cmp(&rhs) {
-                    ::std::cmp::Ordering::Less => -1,
-                    ::std::cmp::Ordering::Equal => 0,
-                    ::std::cmp::Ordering::Greater => 1,
-                }
-            }
-            .conv::<$intermediate>()
-            .into(),
-            BinaryOperatorKind::Equal | BinaryOperatorKind::NotEqual => unreachable!(),
-        };
-
-        Ok(ret)
-    }};
+impl TypeBox {
+    const fn as_integer(&self) -> Option<TypedIntLiteral> {
+        match self {
+            Self::NonCoercedInteger(value) => Some(TypedIntLiteral::Generic(*value)),
+            Self::Int64(value) => Some(TypedIntLiteral::Bit64(*value)),
+            Self::Int32(value) => Some(TypedIntLiteral::Bit32(*value)),
+            Self::Int16(value) => Some(TypedIntLiteral::Bit16(*value)),
+            Self::Int8(value) => Some(TypedIntLiteral::Bit8(*value)),
+            _ => None,
+        }
+    }
 }
 
 macro_rules! indicate_type_checker_bug {
@@ -371,6 +353,14 @@ fn evaluate_bin_op(
 ) -> EvaluateResult {
     let lhs = lhs.evaluate(runtime)?;
     let rhs = rhs.evaluate(runtime)?;
+    if let (Some(lhs), Some(rhs)) = (lhs.as_integer(), rhs.as_integer()) {
+        return match lhs.evaluate_binary(*operator, rhs, IntegerEvaluation::Runtime) {
+            Some(IntegerBinaryResult::Integer(value)) => Ok(value.into()),
+            Some(IntegerBinaryResult::Boolean(value)) => Ok(value.into()),
+            None => indicate_type_checker_bug!(context = "integer operands must have the same type"),
+        };
+    }
+
     if matches!(
         operator,
         BinaryOperatorKind::Equal | BinaryOperatorKind::NotEqual
@@ -390,21 +380,6 @@ fn evaluate_bin_op(
     }
 
     match (lhs, rhs) {
-        (TypeBox::NonCoercedInteger(lhs), TypeBox::NonCoercedInteger(rhs)) => {
-            f!(lhs, operator, rhs as NonCoerced)
-        }
-        (TypeBox::Int8(lhs), TypeBox::Int8(rhs)) => {
-            f!(lhs, operator, rhs)
-        }
-        (TypeBox::Int16(lhs), TypeBox::Int16(rhs)) => {
-            f!(lhs, operator, rhs)
-        }
-        (TypeBox::Int32(lhs), TypeBox::Int32(rhs)) => {
-            f!(lhs, operator, rhs)
-        }
-        (TypeBox::Int64(lhs), TypeBox::Int64(rhs)) => {
-            f!(lhs, operator, rhs as Coerced)
-        }
         (TypeBox::String(lhs), TypeBox::String(rhs)) => {
             let mut ret = lhs.to_string();
             // give hint to compiler
@@ -421,14 +396,7 @@ fn evaluate_bin_op(
 impl CanBeEvaluated for CompiledTypedExpression {
     fn evaluate(&self, runtime: &Runtime) -> EvaluateResult {
         match self {
-            #[expect(clippy::cast_possible_truncation)]
-            Self::IntLiteral(int) => match int {
-                TypedIntLiteral::Generic(i) => Ok(NonCoerced(*i).into()),
-                TypedIntLiteral::Bit64(i) => Ok(Coerced(*i).into()),
-                TypedIntLiteral::Bit32(i) => Ok((*i).into()),
-                TypedIntLiteral::Bit16(i) => Ok((*i).into()),
-                TypedIntLiteral::Bit8(i) => Ok((*i).into()),
-            },
+            Self::IntLiteral(int) => Ok((*int).into()),
             Self::BooleanLiteral(b) => Ok((*b).into()),
             Self::FloatLiteral(f) => match f {
                 TypedFloatLiteral::Float32(v) => Ok(TypeBox::Float32(v.into_inner())),
@@ -477,8 +445,9 @@ impl CanBeEvaluated for CompiledTypedExpression {
                 return_type: _,
             } => {
                 runtime.push_scope();
-                runtime.execute(intermediate_statements);
-                let value = final_expression.as_ref().evaluate(runtime);
+                let value = runtime
+                    .execute_sequence(intermediate_statements)
+                    .and_then(|()| final_expression.evaluate(runtime));
                 runtime.pop_scope();
 
                 value

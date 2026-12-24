@@ -13,7 +13,7 @@ use origlang_ast::after_parse::{BinaryOperatorKind, Expression};
 use origlang_ast::{SinglePattern, Comment, Identifier, RootAst, Statement, TypeSignature};
 use origlang_ir::IntoVerbatimSequencedIR;
 use origlang_ir_optimizer::lower::{EachStep, LowerStep, TheTranspiler};
-use origlang_ir_optimizer::preset::NoOptimization;
+use origlang_ir_optimizer::preset::{NoOptimization, SimpleOptimization};
 use origlang_parser::error::{ParserError, ParserErrorInner};
 use origlang_runtime::{Accumulate, DisplayTupleValue, Runtime, TypeBox};
 use origlang_source_span::SourcePosition;
@@ -65,7 +65,10 @@ macro_rules! type_boxes {
 
 impl Test {
     fn evaluated_expressions(src: &str) -> Result<Vec<TypeBox>, Err> {
-        Self::evaluated_expressions_with_optimization_preset(src, &NoOptimization)
+        let baseline = Self::evaluated_expressions_with_optimization_preset(src, &NoOptimization);
+        let optimized = Self::evaluated_expressions_with_optimization_preset(src, &SimpleOptimization);
+        assert_eq!(baseline, optimized, "optimization changed the result of:\n{src}");
+        baseline
     }
 
     fn evaluated_expressions_with_optimization_preset(
@@ -85,6 +88,7 @@ impl Test {
         let ir = checked.into_ir();
         let ir = transpiler.optimizer().optimize(ir);
         let ir = transpiler.lower(ir);
+        let ir = transpiler.optimizer().optimize(ir);
         let o = runtime.start(&ir);
         println!("{o:?}");
         let x = Ok(o.borrow().acc().expect("???"));

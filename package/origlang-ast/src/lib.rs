@@ -35,14 +35,7 @@ impl Display for SinglePattern {
         match self {
             Self::Discard => f.write_str("_"),
             Self::Bind(i) => f.write_str(i.as_name()),
-            Self::Tuple(v) => {
-                f.write_str("(")?;
-                for i in v {
-                    Display::fmt(i, f)?;
-                    f.write_str(", ")?;
-                }
-                f.write_str(")")
-            }
+            Self::Tuple(items) => display_tuple(f, items),
         }
     }
 }
@@ -122,13 +115,43 @@ impl Display for TypeSignature {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Simple(x) => <Identifier as Display>::fmt(x, f),
-            Self::Tuple(v) => {
-                for x in v {
-                    <Self as Display>::fmt(x, f)?;
-                }
-
-                Ok(())
-            }
+            Self::Tuple(items) => display_tuple(f, items),
         }
+    }
+}
+
+fn display_tuple(f: &mut Formatter<'_>, items: &[impl Display]) -> std::fmt::Result {
+    f.write_str("(")?;
+    if let Some((first, rest)) = items.split_first() {
+        first.fmt(f)?;
+        for item in rest {
+            f.write_str(", ")?;
+            item.fmt(f)?;
+        }
+    }
+    f.write_str(")")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_nested_type_signatures() {
+        let int = TypeSignature::Simple(Identifier::new("Int32".into()));
+        let boolean = TypeSignature::Simple(Identifier::new("Bool".into()));
+        let ty = TypeSignature::Tuple(vec![int.clone(), TypeSignature::Tuple(vec![boolean, int])]);
+        assert_eq!(ty.to_string(), "(Int32, (Bool, Int32))");
+    }
+
+    #[test]
+    fn formats_nested_patterns() {
+        let bind = |name: &str| SinglePattern::Bind(Identifier::new(name.into()));
+        let pattern = SinglePattern::Tuple(vec![
+            bind("x"),
+            SinglePattern::Tuple(vec![SinglePattern::Discard, bind("y")]),
+        ]);
+        assert_eq!(pattern.to_string(), "(x, (_, y))");
+        assert_eq!(SinglePattern::Tuple(vec![]).to_string(), "()");
     }
 }

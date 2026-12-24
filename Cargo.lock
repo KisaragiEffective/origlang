@@ -994,7 +994,6 @@ dependencies = [
  "origlang-ir",
  "origlang-type-stringify",
  "origlang-typesystem-model",
- "tap",
  "thiserror",
 ]
 
