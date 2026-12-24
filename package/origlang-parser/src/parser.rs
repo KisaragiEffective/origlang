@@ -324,233 +324,61 @@ impl Parser {
             Ok(Expression::Tuple { expressions: buf })
         })
     }
-    /// 現在のトークン位置から乗除算をパースする。
-    fn parse_multiplicative(&self) -> Result<Expression, ParserError> {
-        debug!("expr:mul");
-        let first_term = self.parse_first()?;
-        if self.lexer.peek().is_none() {
-            return Ok(first_term);
-        }
-        let next_token = self.lexer.peek().ok_or_else(|| {
-            ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-        })?;
-        let asterisk_or_slash =
-            |token: &Token| token == &Token::SymAsterisk || token == &Token::SymSlash;
-
-        if asterisk_or_slash(&next_token.data) {
-            // SymAsterisk | SymSlash
+    /// Parses a left-associative chain whose operands come from the next tighter tier.
+    fn parse_binary_chain(
+        &self,
+        parse_operand: fn(&Self) -> Result<Expression, ParserError>,
+        operator_kind: impl Fn(&Token) -> Option<BinaryOperatorKind>,
+    ) -> Result<Expression, ParserError> {
+        let mut expression = parse_operand(self)?;
+        while let Some(operator) = self.lexer.peek().and_then(|token| operator_kind(&token.data)) {
             self.lexer.next();
-            let operator_token = next_token;
-            let lhs = first_term;
-            let rhs = self.parse_first()?;
-            let get_operator_from_token = |token: &WithPosition<Token>| match &token.data {
-                Token::SymAsterisk => Ok(BinaryOperatorKind::Multiply),
-                Token::SymSlash => Ok(BinaryOperatorKind::Divide),
-                e => Err(Self::create_unexpected_token_error(
-                    TokenKind::MultiplicativeOps,
-                    e.clone(),
-                    token.position,
-                )),
-            };
-
-            let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            while let Some(operator_token) = self.lexer.peek().filter(|token| asterisk_or_slash(&token.data)) {
-                // SymAsterisk | SymSlash
-                self.lexer.next();
-                let new_rhs = self.parse_first()?;
-                // 左結合になるように詰め替える
-                // これは特に除算のときに欠かせない処理である
-                acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-            }
-            Ok(acc)
-        } else {
-            // it is unary
-            Ok(first_term)
+            expression = Expression::binary(operator, expression, parse_operand(self)?);
         }
+        Ok(expression)
     }
 
-    /// 現在のトークン位置から加減算をパースしようと試みる。
-    /// 事前条件: 現在の位置が加減算として有効である必要がある
-    /// 違反した場合はErr
+    fn parse_multiplicative(&self) -> Result<Expression, ParserError> {
+        self.parse_binary_chain(Self::parse_first, |token| match token {
+            Token::SymAsterisk => Some(BinaryOperatorKind::Multiply),
+            Token::SymSlash => Some(BinaryOperatorKind::Divide),
+            _ => None,
+        })
+    }
+
     fn parse_additive(&self) -> Result<Expression, ParserError> {
-        debug!("expr:add");
-        let first_term = self.parse_multiplicative()?;
-        if self.lexer.peek().is_none() {
-            return Ok(first_term);
-        }
-        let Some(next_token) = self.lexer.peek() else {
-            return Err(ParserError::new(
-                ParserErrorInner::EndOfFileError,
-                self.lexer.last_position,
-            ));
-        };
-        let plus_or_minus = |token: &Token| token == &Token::SymPlus || token == &Token::SymMinus;
-
-        if plus_or_minus(&next_token.data) {
-            // SymPlus | SymMinus
-            self.lexer.next();
-            let operator_token = next_token;
-            let lhs = first_term;
-            let rhs = self.parse_multiplicative()?;
-            let get_operator_from_token = |token: &WithPosition<Token>| match &token.data {
-                Token::SymPlus => Ok(BinaryOperatorKind::Plus),
-                Token::SymMinus => Ok(BinaryOperatorKind::Minus),
-                e => Err(Self::create_unexpected_token_error(
-                    TokenKind::AdditiveOps,
-                    e.clone(),
-                    token.position,
-                )),
-            };
-
-            let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            while let Some(operator_token) = self.lexer.peek().filter(|token| plus_or_minus(&token.data)) {
-                // SymPlus | SymMinus
-                self.lexer.next();
-                let new_rhs = self.parse_multiplicative()?;
-                // 左結合になるように詰め替える
-                // これは特に減算のときに欠かせない処理である
-                acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-            }
-            Ok(acc)
-        } else {
-            // it is unary or multiplicative
-            Ok(first_term)
-        }
+        self.parse_binary_chain(Self::parse_multiplicative, |token| match token {
+            Token::SymPlus => Some(BinaryOperatorKind::Plus),
+            Token::SymMinus => Some(BinaryOperatorKind::Minus),
+            _ => None,
+        })
     }
 
     fn parse_shift_expression(&self) -> Result<Expression, ParserError> {
-        debug!("expr:shift");
-        let first_term = self.parse_additive()?;
-        if self.lexer.peek().is_none() {
-            return Ok(first_term);
-        }
-        let next_token = self.lexer.peek().ok_or_else(|| {
-            ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-        })?;
-
-        let is_relation_operator =
-            |token: &Token| matches!(token, Token::PartLessLess | Token::PartMoreMore);
-
-        if is_relation_operator(&next_token.data) {
-            self.lexer.next();
-            let operator_token = next_token;
-            let lhs = first_term;
-            let rhs = self.parse_additive()?;
-            let get_operator_from_token = |token: &WithPosition<Token>| match &token.data {
-                Token::PartLessLess => Ok(BinaryOperatorKind::ShiftLeft),
-                Token::PartMoreMore => Ok(BinaryOperatorKind::ShiftRight),
-                e => Err(Self::create_unexpected_token_error(
-                    TokenKind::ShiftOps,
-                    e.clone(),
-                    token.position,
-                )),
-            };
-
-            let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
-                self.lexer.next();
-                let new_rhs = self.parse_additive()?;
-                // 左結合になるように詰め替える
-                acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-            }
-
-            Ok(acc)
-        } else {
-            Ok(first_term)
-        }
+        self.parse_binary_chain(Self::parse_additive, |token| match token {
+            Token::PartLessLess => Some(BinaryOperatorKind::ShiftLeft),
+            Token::PartMoreMore => Some(BinaryOperatorKind::ShiftRight),
+            _ => None,
+        })
     }
 
-    /// 現在の位置から比較演算式をパースしようと試みる
     fn parse_relation_expression(&self) -> Result<Expression, ParserError> {
-        debug!("expr:rel");
-        let first_term = self.parse_shift_expression()?;
-        if self.lexer.peek().is_none() {
-            return Ok(first_term);
-        }
-        let next_token = self.lexer.peek().ok_or_else(|| {
-            ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-        })?;
-        let is_relation_operator = |token: &Token| {
-            matches!(
-                token,
-                Token::PartLessEq
-                    | Token::PartMoreEq
-                    | Token::SymLess
-                    | Token::SymMore
-                    | Token::PartLessEqMore
-            )
-        };
-
-        if is_relation_operator(&next_token.data) {
-            self.lexer.next();
-            let operator_token = next_token;
-            let lhs = first_term;
-            let rhs = self.parse_shift_expression()?;
-            let get_operator_from_token = |token: &WithPosition<Token>| match &token.data {
-                Token::PartLessEq => Ok(BinaryOperatorKind::LessEqual),
-                Token::PartMoreEq => Ok(BinaryOperatorKind::MoreEqual),
-                Token::SymLess => Ok(BinaryOperatorKind::Less),
-                Token::SymMore => Ok(BinaryOperatorKind::More),
-                Token::PartLessEqMore => Ok(BinaryOperatorKind::ThreeWay),
-                e => Err(Self::create_unexpected_token_error(
-                    TokenKind::ComparisonOps,
-                    e.clone(),
-                    token.position,
-                )),
-            };
-
-            let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
-                self.lexer.next();
-                let new_rhs = self.parse_shift_expression()?;
-                // 左結合になるように詰め替える
-                acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-            }
-            Ok(acc)
-        } else {
-            Ok(first_term)
-        }
+        self.parse_binary_chain(Self::parse_shift_expression, |token| match token {
+            Token::PartLessEq => Some(BinaryOperatorKind::LessEqual),
+            Token::PartMoreEq => Some(BinaryOperatorKind::MoreEqual),
+            Token::SymLess => Some(BinaryOperatorKind::Less),
+            Token::SymMore => Some(BinaryOperatorKind::More),
+            Token::PartLessEqMore => Some(BinaryOperatorKind::ThreeWay),
+            _ => None,
+        })
     }
 
-    /// 現在の位置から等価性検査式をパースしようと試みる
     fn parse_equality_expression(&self) -> Result<Expression, ParserError> {
-        debug!("expr:eq");
-        let first_term = self.parse_relation_expression()?;
-        if self.lexer.peek().is_none() {
-            return Ok(first_term);
-        }
-        let next_token = self.lexer.peek().ok_or_else(|| {
-            ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-        })?;
-        let is_relation_operator =
-            |token: &Token| matches!(token, Token::PartEqEq | Token::PartBangEq);
-
-        if is_relation_operator(&next_token.data) {
-            self.lexer.next();
-            let operator_token = next_token;
-            let lhs = first_term;
-            let rhs = self.parse_relation_expression()?;
-            let get_operator_from_token = |token: &WithPosition<Token>| match &token.data {
-                Token::PartEqEq => Ok(BinaryOperatorKind::Equal),
-                Token::PartBangEq => Ok(BinaryOperatorKind::NotEqual),
-                e => Err(Self::create_unexpected_token_error(
-                    TokenKind::EqualityOps,
-                    e.clone(),
-                    token.position,
-                )),
-            };
-
-            let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
-                self.lexer.next();
-                let new_rhs = self.parse_relation_expression()?;
-                // 左結合になるように詰め替える
-                acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-            }
-            Ok(acc)
-        } else {
-            Ok(first_term)
-        }
+        self.parse_binary_chain(Self::parse_relation_expression, |token| match token {
+            Token::PartEqEq => Some(BinaryOperatorKind::Equal),
+            Token::PartBangEq => Some(BinaryOperatorKind::NotEqual),
+            _ => None,
+        })
     }
 
     /// 現在のトークンを消費して整数リテラルの生成を試みる。
