@@ -205,3 +205,37 @@ fn block_final_expression_can_start_with_identifier() {
         );
     }
 }
+
+#[test]
+fn malformed_input_terminates_with_a_syntax_error() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    for src in ["@", "@print 1", "print \"雪", "print 雪@",
+                "block\n    print 1\n\n", "print block\n    print 1\n",
+                "print block\n    1\n", "block"] {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(Test::ast(src));
+        });
+        let result = receiver.recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|err| panic!("parser did not return for {src:?}: {err}"));
+        assert!(matches!(result, Err(TestFailureCause::Parser(_))), "{src:?}");
+    }
+}
+
+#[test]
+fn eof_uses_the_end_of_the_source() {
+    use origlang_parser::error::ParserErrorInner;
+    use origlang_source_span::SourcePosition;
+
+    let Err(TestFailureCause::Parser(err)) = Test::ast("block\n    print 1\n\n  ") else {
+        panic!("expected an unclosed block error");
+    };
+    assert_eq!(err.kind(), &ParserErrorInner::UnclosedBlock);
+    assert_eq!(*err.position(), SourcePosition::try_new((4, 3)).unwrap());
+
+    assert!(Test::ast("\n\n  ").unwrap().statement.is_empty());
+    assert_eq!(Test::ast("print 1\n// 末尾").unwrap().statement.len(), 2);
+    assert_eq!(Test::ast("print \"雪@\"").unwrap().statement.len(), 1);
+}

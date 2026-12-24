@@ -284,3 +284,19 @@ fn skip_whitespace_only_lines() {
         }
     );
 }
+
+#[test]
+fn every_non_eof_token_advances() {
+    for source in ["@", "@print 1", "\"未閉鎖", "// 末尾", "a雪💡@\n", "\"雪@\""] {
+        let lexer = Lexer::create(source);
+        // There cannot be more tokens than bytes in the source.
+        for _ in 0..=source.len() {
+            let before = lexer.source_bytes_nth.get().as_usize();
+            if lexer.next().data.is_end() {
+                assert_eq!(lexer.source_bytes_nth.get().as_usize(), source.len());
+                break;
+            }
+            assert!(lexer.source_bytes_nth.get().as_usize() > before, "{source:?}");
+        }
+    }
+}

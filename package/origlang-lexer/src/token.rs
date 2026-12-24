@@ -33,6 +33,7 @@ pub enum Token {
         index: Utf8CharBoundaryStartByte,
         char: char,
     },
+    UnterminatedString,
     EndOfFile,
     /// `"\n"`
     NewLine,
@@ -119,6 +120,7 @@ impl Token {
             Self::Identifier { .. } => "identifier",
             Self::Digits { .. } => "literal:int",
             Self::UnexpectedChar { .. } => "unexpected_char",
+            Self::UnterminatedString => "unterminated string literal",
             Self::EndOfFile => "EOF",
             Self::NewLine => "new_line",
             Self::VarKeyword => "keyword:var",
@@ -162,7 +164,7 @@ impl Token {
 
     #[must_use]
     pub const fn is_error(&self) -> bool {
-        matches!(self, Self::UnexpectedChar { .. })
+        matches!(self, Self::UnexpectedChar { .. } | Self::UnterminatedString)
     }
 
     #[must_use]

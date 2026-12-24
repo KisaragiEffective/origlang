@@ -1,44 +1,22 @@
 #![deny(clippy::all)]
 #![warn(clippy::pedantic, clippy::nursery)]
 
-use log::{debug, warn};
 use origlang_lexer::token::Token;
 use origlang_lexer::Lexer;
 use origlang_source_span::{Pointed, SourcePosition};
-use std::backtrace::Backtrace;
 use std::cell::Cell;
-use std::panic::Location;
 
 pub struct TokenStream {
     concrete: Vec<Pointed<Token>>,
+    /// Position immediately after the source, including trailing whitespace.
     pub last_position: SourcePosition,
     current_index: Cell<usize>,
 }
 
 impl TokenStream {
-    fn new(tokens: Vec<Pointed<Token>>) -> Self {
-        Self {
-            last_position: tokens.last().map_or_else(
-                || SourcePosition::new(1.try_into().unwrap(), 1.try_into().unwrap()),
-                |x| x.position,
-            ),
-            concrete: tokens,
-            current_index: Cell::new(0),
-        }
-    }
-
-    /// returns current token without cloning, or [`None`] if position is past over end.
-    #[track_caller]
+    /// Returns the current token, or `None` at EOF.
     pub fn peek(&self) -> Option<&Pointed<Token>> {
-        let o = Location::caller();
-        // debug!("peek: {o}");
-        let ret = self.concrete.get(self.current_index.get());
-        if ret.is_none() {
-            warn!("out of bound: {o}");
-            warn!("stacktrace: \n{}", Backtrace::force_capture());
-        }
-
-        ret
+        self.concrete.get(self.current_index.get())
     }
 
     pub const fn end_of_file_token(&self) -> Pointed<Token> {
@@ -48,13 +26,12 @@ impl TokenStream {
         }
     }
 
-    /// advance position by one.
-    #[track_caller]
+    /// Advances by one token if the stream has not reached EOF.
     pub fn next(&self) {
-        let o = Location::caller();
-        debug!("next: {o}");
-        debug!("now[{}] = {:?}", self.current_index.get(), self.peek());
-        self.current_index.set(self.current_index.get() + 1);
+        let index = self.current_index.get();
+        if index < self.concrete.len() {
+            self.current_index.set(index + 1);
+        }
     }
 
     /// パースに失敗するかも知れないものをパースしようと試みる。
@@ -79,15 +56,19 @@ impl From<Lexer<'_>> for TokenStream {
     fn from(value: Lexer<'_>) -> Self {
         let mut buf = vec![];
 
-        loop {
+        let eof_position = loop {
             let n = value.next();
-            if n.data == Token::EndOfFile {
-                break;
+            if n.data.is_end() {
+                break n.position;
             }
 
             buf.push(n);
-        }
+        };
 
-        Self::new(buf)
+        Self {
+            concrete: buf,
+            last_position: eof_position,
+            current_index: Cell::new(0),
+        }
     }
 }

@@ -73,44 +73,25 @@ impl Parser {
     /// プログラムのパースに失敗したときErr。
     pub fn parse(&self) -> Result<RootAst, ParserError> {
         let mut statements = vec![];
-        while self
-            .lexer
-            .peek()
-            .is_some_and(|x| x.data != Token::EndOfFile)
-        {
-            let res = self.parse_statement()?;
-            statements.push(res);
+        self.skip_newlines();
+        while self.lexer.peek().is_some() {
+            statements.push(self.parse_statement()?);
+            self.skip_newlines();
         }
-
-        {
-            let t = self
-                .lexer
-                .peek()
-                .unwrap_or(&self.lexer.end_of_file_token())
-                .clone();
-            self.lexer.next();
-            match t.data {
-                Token::EndOfFile | Token::NewLine => Ok(RootAst {
-                    statement: statements,
-                }),
-                other => Err(ParserError::new(
-                    ParserErrorInner::UnconsumedToken { token: other },
-                    t.position,
-                )),
-            }
-        }
+        Ok(RootAst { statement: statements })
     }
 
-    fn parse_statement(&self) -> Result<Statement, ParserError> {
-        // dbg!(&head);
+    fn skip_newlines(&self) {
         while self.lexer.peek().is_some_and(|x| x.data == Token::NewLine) {
             self.lexer.next();
         }
+    }
 
-        if self.lexer.peek().is_none() {
-            return Ok(Statement::Exit);
-        }
+    fn unclosed_block(&self) -> ParserError {
+        ParserError::new(ParserErrorInner::UnclosedBlock, self.lexer.last_position)
+    }
 
+    fn parse_statement(&self) -> Result<Statement, ParserError> {
         let head1 = self.lexer.peek().ok_or_else(|| {
             ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
         })?;
@@ -373,19 +354,13 @@ impl Parser {
             };
 
             let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            let mut operator_token = self.lexer.peek().ok_or_else(|| {
-                ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-            })?;
-            while asterisk_or_slash(&operator_token.data) {
+            while let Some(operator_token) = self.lexer.peek().filter(|token| asterisk_or_slash(&token.data)) {
                 // SymAsterisk | SymSlash
                 self.lexer.next();
                 let new_rhs = self.parse_first()?;
                 // 左結合になるように詰め替える
                 // これは特に除算のときに欠かせない処理である
                 acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-                operator_token = self.lexer.peek().ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?;
             }
             Ok(acc)
         } else {
@@ -428,19 +403,13 @@ impl Parser {
             };
 
             let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            let mut operator_token = self.lexer.peek().ok_or_else(|| {
-                ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-            })?;
-            while plus_or_minus(&operator_token.data) {
+            while let Some(operator_token) = self.lexer.peek().filter(|token| plus_or_minus(&token.data)) {
                 // SymPlus | SymMinus
                 self.lexer.next();
                 let new_rhs = self.parse_multiplicative()?;
                 // 左結合になるように詰め替える
                 // これは特に減算のときに欠かせない処理である
                 acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-                operator_token = self.lexer.peek().ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?;
             }
             Ok(acc)
         } else {
@@ -478,18 +447,11 @@ impl Parser {
             };
 
             let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            let mut operator_token = self.lexer.peek().ok_or_else(|| {
-                ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-            })?;
-
-            while is_relation_operator(&operator_token.data) {
+            while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
                 self.lexer.next();
                 let new_rhs = self.parse_relation_expression()?;
                 // 左結合になるように詰め替える
                 acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-                operator_token = self.lexer.peek().ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?;
             }
 
             Ok(acc)
@@ -538,17 +500,11 @@ impl Parser {
             };
 
             let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            let mut operator_token = self.lexer.peek().ok_or_else(|| {
-                ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-            })?;
-            while is_relation_operator(&operator_token.data) {
+            while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
                 self.lexer.next();
                 let new_rhs = self.parse_additive()?;
                 // 左結合になるように詰め替える
                 acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-                operator_token = self.lexer.peek().ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?;
             }
             Ok(acc)
         } else {
@@ -585,17 +541,11 @@ impl Parser {
             };
 
             let mut acc = Expression::binary(get_operator_from_token(operator_token)?, lhs, rhs);
-            let mut operator_token = self.lexer.peek().ok_or_else(|| {
-                ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-            })?;
-            while is_relation_operator(&operator_token.data) {
+            while let Some(operator_token) = self.lexer.peek().filter(|token| is_relation_operator(&token.data)) {
                 self.lexer.next();
                 let new_rhs = self.parse_relation_expression()?;
                 // 左結合になるように詰め替える
                 acc = Expression::binary(get_operator_from_token(operator_token)?, acc, new_rhs);
-                operator_token = self.lexer.peek().ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?;
             }
             Ok(acc)
         } else {
@@ -848,23 +798,18 @@ impl Parser {
     fn parse_block_scope(&self) -> Result<Statement, ParserError> {
         debug!("statement:block");
         self.read_and_consume_or_report_unexpected_token(&Token::KeywordBlock)?;
-        if self
-            .lexer
-            .peek()
-            .ok_or_else(|| {
-                ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-            })?
-            .data
-            == Token::NewLine
-        {
-            self.lexer.next();
-        }
-
         let mut statements = vec![];
-        while let Ok(v) = self.parse_statement() {
-            statements.push(v);
+        loop {
+            self.skip_newlines();
+            match self.lexer.peek().map(|token| &token.data) {
+                Some(Token::KeywordEnd) => {
+                    self.lexer.next();
+                    break;
+                }
+                Some(_) => statements.push(self.parse_statement()?),
+                None => return Err(self.unclosed_block()),
+            }
         }
-        self.read_and_consume_or_report_unexpected_token(&Token::KeywordEnd)?;
 
         Ok(Statement::Block {
             inner_statements: (statements),
@@ -883,22 +828,25 @@ impl Parser {
             == Token::KeywordBlock
         {
             self.lexer.next();
+            if self.lexer.peek().is_none() {
+                return Err(self.unclosed_block());
+            }
             self.read_and_consume_or_report_unexpected_token(&Token::NewLine)?;
+            self.skip_newlines();
             let mut statements = vec![];
             while let Ok(v) = self.lexer.parse_fallible(|| self.parse_statement()) {
                 statements.push(v);
+                self.skip_newlines();
+            }
+            if self.lexer.peek().is_none() {
+                return Err(self.unclosed_block());
             }
             let final_expression = Box::new(self.parse_lowest_precedence_expression()?);
-            if self
-                .lexer
-                .peek()
-                .ok_or_else(|| {
-                    ParserError::new(ParserErrorInner::EndOfFileError, self.lexer.last_position)
-                })?
-                .data
-                == Token::NewLine
-            {
+            if self.lexer.peek().is_some_and(|token| token.data == Token::NewLine) {
                 self.lexer.next();
+            }
+            if self.lexer.peek().is_none() {
+                return Err(self.unclosed_block());
             }
             self.read_and_consume_or_report_unexpected_token(&Token::KeywordEnd)?;
             Ok(Expression::Block {
