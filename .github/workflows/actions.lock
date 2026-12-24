@@ -20,7 +20,7 @@ workflows:
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/todo-as-issue.yml':
         - 'actions/checkout@v7.0.1'
-        - 'alstr/todo-to-issue-action@v5.1.15'
+        - 'alstr/todo-to-issue-action@v5.1.16'
     '.github/workflows/validate-renovate-custom-managers.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/validate-renovate.yml':
@@ -41,9 +41,9 @@ dependencies:
         commit: 'sha1-9887d3a4295305f4e7b03a1cfdb2099d44cadf52'
         owner_id: 71494179
         repo_id: 604441937
-    'alstr/todo-to-issue-action@v5.1.15':
-        ref: 'v5.1.15'
-        commit: 'sha1-37bb7b56e58569ef273b60678048030a7f0c261a'
+    'alstr/todo-to-issue-action@v5.1.16':
+        ref: 'v5.1.16'
+        commit: 'sha1-b099e8a0fad177c640ba0dddff790b21e18e1fbe'
         owner_id: 11612438
         repo_id: 245648654
     'codecov/codecov-action@v7.1.1':
