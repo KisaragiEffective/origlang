@@ -5,3 +5,6 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(origlang_cranelift)'] }

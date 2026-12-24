@@ -54,6 +54,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(origlang_cranelift, ignore = "CI's Cranelift build cannot unwind panics")]
     fn drops_initialized_elements_on_panic() {
         let dropped = Cell::new(0);
         let result = catch_unwind(AssertUnwindSafe(|| {
