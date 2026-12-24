@@ -1,6 +1,9 @@
 #![deny(clippy::all)]
 #![warn(clippy::pedantic, clippy::nursery)]
 
+mod integer_binary;
+pub use integer_binary::{IntegerBinaryResult, IntegerEvaluation};
+
 use derive_more::Display;
 use origlang_ast::after_parse::BinaryOperatorKind;
 use origlang_ast::Identifier;

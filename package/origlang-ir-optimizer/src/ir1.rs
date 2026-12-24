@@ -4,37 +4,7 @@ mod tests;
 pub use num_traits::{CheckedAdd, CheckedDiv, CheckedMul, CheckedSub};
 use origlang_ast::after_parse::BinaryOperatorKind;
 use origlang_ir::IR1;
-use origlang_typesystem_model::{TypedExpression, TypedIntLiteral};
-use std::cmp::Ordering;
-
-trait OutputCompareResultAsSelf: Sized + PartialOrd + PartialEq {
-    fn compare_self(&self, other: &Self) -> Option<Self>;
-}
-
-trait CastFrom<T>: Sized {
-    fn cast_from(value: T) -> Self;
-}
-
-macro_rules! gen_cast_from {
-    ($from:ty, $to:ty) => {
-        impl CastFrom<$from> for $to {
-            fn cast_from(value: $from) -> Self {
-                value as _
-            }
-        }
-    };
-}
-
-gen_cast_from!(Ordering, i8);
-gen_cast_from!(Ordering, i16);
-gen_cast_from!(Ordering, i32);
-gen_cast_from!(Ordering, i64);
-
-impl<T: PartialOrd + PartialEq + CastFrom<Ordering>> OutputCompareResultAsSelf for T {
-    fn compare_self(&self, other: &Self) -> Option<Self> {
-        self.partial_cmp(other).map(T::cast_from)
-    }
-}
+use origlang_typesystem_model::{IntegerBinaryResult, IntegerEvaluation, TypedExpression};
 
 /// 二項演算子についての定数畳み込みを行う。
 // TODO: 左端以外に畳み込みが行える定数項があっても、それらの項が畳み込まれない。
@@ -74,8 +44,6 @@ impl FoldBinaryOperatorInvocationWithConstant {
             .collect()
     }
 
-    #[expect(clippy::cast_lossless, clippy::too_many_lines)]
-    #[deny(clippy::as_underscore)]
     #[must_use]
     fn walk_expression(expr: TypedExpression) -> TypedExpression {
         let (lhs, rhs, operator, return_type) = match expr {
@@ -124,113 +92,26 @@ impl FoldBinaryOperatorInvocationWithConstant {
         let rhs = Self::walk_expression(*rhs);
         let rhs = Box::new(rhs);
 
-        let lhs_ref = lhs.as_ref();
-        let rhs_ref = rhs.as_ref();
-        let operands = (lhs_ref, rhs_ref);
-
+        let operands = (lhs.as_ref(), rhs.as_ref());
         if let (TypedExpression::IntLiteral(lhs_lit), TypedExpression::IntLiteral(rhs_lit)) =
             operands
         {
-            if lhs_lit.actual_type() == rhs_lit.actual_type() {
-                macro_rules! fold_opt_to_discriminator {
-                    ($binary_function:expr, $arg1:expr, $arg2:expr, $into:ident) => {
-                        $binary_function($arg1, $arg2).map_or_else(
-                            || TypedExpression::BinaryOperator {
-                                lhs,
-                                rhs,
-                                operator,
-                                return_type,
-                            },
-                            |v| TypedExpression::IntLiteral(TypedIntLiteral::$into(v)),
-                        )
-                    };
-                }
-
-                macro_rules! fold_int_literals {
-                    ($method:expr) => {
-                        match (lhs_lit, rhs_lit) {
-                            (TypedIntLiteral::Generic(lhs), TypedIntLiteral::Generic(rhs)) => {
-                                fold_opt_to_discriminator!($method, lhs, rhs, Generic)
-                            }
-                            (TypedIntLiteral::Bit64(lhs), TypedIntLiteral::Bit64(rhs)) => {
-                                fold_opt_to_discriminator!($method, lhs, rhs, Bit64)
-                            }
-                            (TypedIntLiteral::Bit32(lhs), TypedIntLiteral::Bit32(rhs)) => {
-                                fold_opt_to_discriminator!($method, lhs, rhs, Bit32)
-                            }
-                            (TypedIntLiteral::Bit16(lhs), TypedIntLiteral::Bit16(rhs)) => {
-                                fold_opt_to_discriminator!($method, lhs, rhs, Bit16)
-                            }
-                            (TypedIntLiteral::Bit8(lhs), TypedIntLiteral::Bit8(rhs)) => {
-                                fold_opt_to_discriminator!($method, lhs, rhs, Bit8)
-                            }
-                            _ => unreachable!(),
-                        }
-                    };
-                }
-
-                macro_rules! compare_int_literals {
-                    ($op:tt) => {{
-                        let result = match (lhs_lit, rhs_lit) {
-                            (TypedIntLiteral::Generic(lhs), TypedIntLiteral::Generic(rhs)) => {
-                                lhs $op rhs
-                            }
-                            (TypedIntLiteral::Bit64(lhs), TypedIntLiteral::Bit64(rhs)) => {
-                                lhs $op rhs
-                            }
-                            (TypedIntLiteral::Bit32(lhs), TypedIntLiteral::Bit32(rhs)) => {
-                                lhs $op rhs
-                            }
-                            (TypedIntLiteral::Bit16(lhs), TypedIntLiteral::Bit16(rhs)) => {
-                                lhs $op rhs
-                            }
-                            (TypedIntLiteral::Bit8(lhs), TypedIntLiteral::Bit8(rhs)) => lhs $op rhs,
-                            _ => unreachable!(),
-                        };
-                        TypedExpression::BooleanLiteral(result)
-                    }};
-                }
-
-                match operator {
-                    // If overflowed, exit constant propagation (the behavior is unspecified, but results in a runtime error for now)
-                    BinaryOperatorKind::Plus => fold_int_literals!(CheckedAdd::checked_add),
-                    BinaryOperatorKind::Minus => fold_int_literals!(CheckedSub::checked_sub),
-                    BinaryOperatorKind::Multiply => fold_int_literals!(CheckedMul::checked_mul),
-                    BinaryOperatorKind::Divide => fold_int_literals!(CheckedDiv::checked_div),
-                    BinaryOperatorKind::ThreeWay => {
-                        fold_int_literals!(OutputCompareResultAsSelf::compare_self)
-                    }
-                    BinaryOperatorKind::More => {
-                        compare_int_literals!(>)
-                    }
-                    BinaryOperatorKind::MoreEqual => {
-                        compare_int_literals!(>=)
-                    }
-                    BinaryOperatorKind::Less => {
-                        compare_int_literals!(<)
-                    }
-                    BinaryOperatorKind::LessEqual => {
-                        compare_int_literals!(<=)
-                    }
-                    BinaryOperatorKind::Equal => {
-                        compare_int_literals!(==)
-                    }
-                    BinaryOperatorKind::NotEqual => {
-                        compare_int_literals!(!=)
-                    }
-                    BinaryOperatorKind::ShiftLeft | BinaryOperatorKind::ShiftRight => {
-                        TypedExpression::BinaryOperator { lhs, rhs, operator, return_type }
-                    }
-                }
-            } else {
-                TypedExpression::BinaryOperator {
+            return match lhs_lit.evaluate_binary(
+                operator,
+                *rhs_lit,
+                IntegerEvaluation::ConstantFold,
+            ) {
+                Some(IntegerBinaryResult::Integer(value)) => TypedExpression::IntLiteral(value),
+                Some(IntegerBinaryResult::Boolean(value)) => TypedExpression::BooleanLiteral(value),
+                None => TypedExpression::BinaryOperator {
                     lhs,
                     rhs,
                     operator,
                     return_type,
-                }
-            }
-        } else if let (
+                },
+            };
+        }
+        if let (
             TypedExpression::BooleanLiteral(lhs_lit),
             TypedExpression::BooleanLiteral(rhs_lit),
         ) = operands
@@ -351,7 +232,10 @@ impl EliminateAfterExit {
     #[must_use = "return value is optimized IR, dropping it will waste it"]
     pub fn optimize(self) -> Vec<IR1> {
         let mut instructions = self.0;
-        if let Some(exit) = instructions.iter().position(|instruction| *instruction == IR1::Exit) {
+        if let Some(exit) = instructions
+            .iter()
+            .position(|instruction| *instruction == IR1::Exit)
+        {
             instructions.truncate(exit + 1);
         }
         instructions
