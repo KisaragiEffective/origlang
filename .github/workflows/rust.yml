@@ -30,12 +30,12 @@ jobs:
           # fix nightly version across possible matrix
           - rustc_channel: nightly
             # renovate: rustc-nightly
-            rustc_version: '2026-11-04'
+            rustc_version: '2026-12-27'
           # try cranelift if we're on nightly and build for Linux machines
           - os: ubuntu-24.04
             rustc_channel: nightly
             # renovate: rustc-nightly
-            rustc_version: '2026-11-04'
+            rustc_version: '2026-12-27'
             codegen: cranelift
 
     runs-on: ${{ matrix.os }}
